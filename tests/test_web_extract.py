@@ -145,3 +145,17 @@ def test_exact_paths_override_guessing():
     reading = extract_by_paths(payload, paths, now=NOW)
     assert (reading.remaining, reading.unit) == (7, "元")
     assert extract_by_paths(payload, {"remaining": "data.items.3.amount"}, now=NOW) is None
+
+
+def test_monthly_plan_site_shows_the_plan_in_use_not_the_total():
+    # 蚂蚁 Token Plan：四个规模版套餐同时生效，最早到期（19 天）的那个才是当前在用的
+    overview = {"data": {"totalRemainingCredit": 691188.8, "totalCredit": 800000, "nearestExpireDays": 19,
+                         "activePackages": [
+                             {"packageDisplayName": "规模版", "totalCredit": 200000, "remainingCredit": 91188.8, "expireDays": 19},
+                             {"packageDisplayName": "规模版", "totalCredit": 200000, "remainingCredit": 200000, "expireDays": 50},
+                             {"packageDisplayName": "规模版", "totalCredit": 200000, "remainingCredit": 200000, "expireDays": 79},
+                             {"packageDisplayName": "规模版", "totalCredit": 200000, "remainingCredit": 200000, "expireDays": 111}]}}
+    reading = extract_from_payloads([("/credit/plan/overview", overview)], now=NOW)
+    assert (reading.remaining, reading.used, reading.total) == (pytest.approx(91188.8), pytest.approx(108811.2), 200000)
+    assert reading.remaining / reading.total == pytest.approx(0.456, abs=0.002)
+    assert reading.expires_at == NOW + timedelta(days=19)

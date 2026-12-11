@@ -216,3 +216,37 @@ def test_closed_window_leaves_no_active_page(session):
     page.close()
     assert _active_page(context) is None
     context.close()
+
+
+def test_login_through_a_normally_opened_chrome(site, session, monkeypatch):
+    # 走「像平时一样打开 Chrome、由人登录、关窗口后读出登录状态」这条路径（用假的登录浏览器，不打开真的 Chrome）
+    from types import SimpleNamespace
+    from token_runway import browser_login
+
+    session.store.set_credentials("fake", USER, site.password)
+    assert session.read(wallet(site)).status == "ok"      # 先登录一次，拿到登录后的 Cookie
+    cookies = session.store.session("fake")["cookies"]
+    session.store.forget("fake")                          # 再清掉，模拟还没登录
+    login = session.login_browser()
+
+    def human_logs_in(url: str) -> bool:  # 窗口打开后，人在里面登录了：登录状态留在这个 Chrome 配置里
+        opened.append(url)
+        context, _page, _capture = login.open(wallet(site))
+        import time
+        # 真实网站登录后留下的是带有效期的 Cookie，关掉浏览器后还在
+        context.add_cookies([{**cookie, "expires": int(time.time()) + 30 * 86400} for cookie in cookies])
+        login.close()
+        return True
+
+    monkeypatch.setattr(login, "normal_available", lambda: True)
+    monkeypatch.setattr(login, "open_normal", human_logs_in)
+    monkeypatch.setattr(login, "wait_closed", lambda seconds: True)
+    opened: list[str] = []
+    statuses: list[str] = []
+    result = browser_login.login_visible(
+        session, wallet(site), None, 30,
+        lambda _wid, _status, message: statuses.append(message),
+    )
+    assert result.status == "ok"
+    assert opened == [wallet(site).login_url]
+    assert "关掉" in statuses[0]  # 提示人登录后要关掉窗口

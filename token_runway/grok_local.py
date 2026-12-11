@@ -12,6 +12,8 @@ import re
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .app_logging import get_logger
@@ -69,14 +71,56 @@ def clean_screen(raw: str) -> str:
     return text
 
 
-def parse_weekly_left(raw: str) -> float | None:
-    """从终端收到的内容里找「Weekly limit left: 8%」，返回 8。找不到返回 None。"""
-    found = WEEKLY_RE.findall(clean_screen(raw))
-    return float(found[-1]) if found else None
+@dataclass
+class GrokWeekly:
+    left: float            # 本周还剩百分之几
+    used: float | None = None      # /usage 里显示的已用百分比
+    resets_at: datetime | None = None  # /usage 里显示的下次重置时间
 
 
-def read_weekly_left_from_cli(exe: Path | None = None, workdir: Path | None = None,
-                              wait_seconds: float = CLI_WAIT_SECONDS) -> float | None:
+USAGE_RE = re.compile(
+    r"Weekly limit[^\n]*\n[\s\S]{0,200}?Resets?:\s*([A-Za-z]+\s+\d{1,2}),?\s*(\d{1,2}:\d{2})[\s\S]{0,160}?(\d{1,3})\s*%",
+    re.IGNORECASE,
+)
+MONTHS = {name: index for index, name in enumerate(
+    ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"], 1)}
+
+
+def _reset_time(month_name: str, day: int, clock: str, now: datetime) -> datetime | None:
+    month = next((number for name, number in MONTHS.items() if month_name.lower().startswith(name[:3])), None)
+    hour, minute = (int(part) for part in clock.split(":"))
+    if month is None:
+        return None
+    year = now.year
+    moment = datetime(year, month, day, hour, minute, tzinfo=now.tzinfo)
+    if moment < now - timedelta(days=1):  # 已经过去的日期是明年的
+        moment = moment.replace(year=year + 1)
+    return moment
+
+
+def parse_weekly(raw: str, now: datetime | None = None) -> GrokWeekly | None:
+    """从终端收到的内容里读本周额度。
+
+    界面底部的状态行是「Weekly limit left: 8%」；/usage 窗口里还有「Resets: December 14, 11:00」和已用百分比。
+    """
+    text = clean_screen(raw)
+    left = WEEKLY_RE.findall(text)
+    found = USAGE_RE.search(text)
+    if not left and not found:
+        return None
+    used = float(found.group(3)) if found else None  # 第三段是已用百分比
+    resets_at = None
+    if found:  # 三段依次是「December 14」「11:00」「92」
+        month_name, day = found.group(1).split()
+        resets_at = _reset_time(month_name, int(day), found.group(2), now or now_local())
+    remaining = float(left[-1]) if left else (100 - used if used is not None else None)
+    if remaining is None:
+        return None
+    return GrokWeekly(left=remaining, used=used, resets_at=resets_at)
+
+
+def read_weekly_from_cli(exe: Path | None = None, workdir: Path | None = None,
+                        wait_seconds: float = CLI_WAIT_SECONDS) -> "GrokWeekly | None":
     """在后台的一个隐藏终端里启动一次 Grok Build，读它界面上的「本周额度还剩多少」，然后退出。
 
     用的是 Grok Build 自己的登录，不需要网页登录。它只在后台开一个终端，不会在屏幕上显示出来。
@@ -119,7 +163,14 @@ def read_weekly_left_from_cli(exe: Path | None = None, workdir: Path | None = No
         except Exception:
             LOG.debug("回答 Grok Build 的信任提问时出错", exc_info=True)
         time.sleep(wait_seconds)
-        return parse_weekly_left("".join(raw))
+        try:  # 打开 /usage 窗口：里面有下次重置的时间和已用百分比
+            process.write("/usage")
+            time.sleep(0.6)
+            process.write("\r")
+        except Exception:
+            LOG.debug("打开 Grok Build 的用量窗口时出错", exc_info=True)
+        time.sleep(5)
+        return parse_weekly("".join(raw))
     finally:
         stop.set()
         try:  # 让 Grok Build 自己退出；退不掉再结束它的进程

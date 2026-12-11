@@ -33,7 +33,8 @@ SETTLE_MS = 1500       # 空闲后再等一会儿，慢一点的余额请求才�
 
 class BrowserSession:
     def __init__(
-        self, store: SecretsStore, proxy: str = "", profile_dir: Path | None = None, use_chrome: bool = True
+        self, store: SecretsStore, proxy: str = "", profile_dir: Path | None = None, use_chrome: bool = True,
+        chrome_exe: Path | None = None,
     ) -> None:
         self.store = store
         self._proxy = {"server": proxy} if proxy else None  # 访问网页账号要走代理时才设
@@ -41,6 +42,7 @@ class BrowserSession:
         self._browsers: dict[bool, Browser] = {}
         self._profile_dir = profile_dir  # 登录窗口用的浏览器配置目录；不传就用看板自己的
         self._use_chrome = use_chrome    # 登录窗口用本机安装的 Chrome；测试里关掉，改用自带的浏览器
+        self._chrome_exe = chrome_exe    # 本机 Chrome 的位置；测试里传一个不存在的路径，走原来的登录窗口
         self._login_browser = None
 
     def _get_playwright(self) -> Playwright:
@@ -55,6 +57,7 @@ class BrowserSession:
         if self._login_browser is None:
             self._login_browser = LoginBrowser(
                 self._get_playwright, self._profile_dir or profile_dir(), self._proxy, self._use_chrome,
+                chrome_exe=self._chrome_exe,
             )
         return self._login_browser
 

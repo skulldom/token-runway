@@ -18,6 +18,7 @@ from .web_result import WebResult
 
 if TYPE_CHECKING:  # 只做类型标注，避免和 browser_session 互相 import
     from .browser_session import BrowserSession
+    from .login_browser import LoginBrowser
 
 LOG = get_logger("login")
 AUTO_LOGIN_WAIT = 10   # 自动提交后，等登录跳转的秒数
@@ -87,6 +88,42 @@ def login_headless(session: "BrowserSession", wallet: WalletConfig, creds: dict[
         context.close()
 
 
+def _login_in_normal_chrome(
+    session: "BrowserSession", login: "LoginBrowser", wallet: WalletConfig, wait_seconds: float,
+    on_status: StatusCallback,
+) -> WebResult:
+    """像平时一样打开 Chrome 让人登录。人登录完、关掉窗口后，再用自动化方式打开同一个配置，读出登录状态。
+
+    这样登录窗口不是自动化浏览器，Google 等账号服务不会拒绝登录；Chrome 记住的密码和插件也都能用。
+    """
+    if not login.open_normal(wallet.login_url):
+        return WebResult(wallet.id, "error", "没能打开 Chrome。请确认本机安装了 Chrome，或者改用「填写账号」")
+    on_status(wallet.id, "waiting_verification", "已打开 Chrome。请在这个窗口里登录；登录完成后把这个 Chrome 窗口关掉，看板会自动继续")
+    if not login.wait_closed(wait_seconds):
+        return WebResult(wallet.id, "login_failed", "等待登录超时。登录并关闭 Chrome 窗口后，点「登录」再试一次")
+    time.sleep(1.5)  # Chrome 退出后要过一会儿才完全放开这个配置
+    try:
+        context, page, capture = login.open(wallet)
+    except RuntimeError as exc:
+        return WebResult(wallet.id, "error", str(exc))
+    except PlaywrightError as exc:
+        return WebResult(wallet.id, "error", f"读取登录状态时浏览器打不开（{exc.__class__.__name__}）")
+    try:
+        error = session.goto(page, wallet.login_url)
+        if error:
+            return WebResult(wallet.id, "error", error)
+        page.wait_for_timeout(SETTLE_MS)
+        if looks_logged_out(page, wallet.login_url):
+            return WebResult(wallet.id, "login_failed", "Chrome 窗口关闭时还没有登录成功。点「登录」再试一次")
+        session.store.set_session(wallet.id, state_for_site(context.storage_state(), wallet.login_url))
+        reading = session.extract(wallet, capture, page)
+    finally:
+        login.close()
+    if reading is None:
+        return WebResult(wallet.id, "not_found", "登录成功了，但页面上没找到剩余额度")
+    return WebResult(wallet.id, "ok", reading=reading)
+
+
 def login_visible(
     session: "BrowserSession", wallet: WalletConfig, creds: dict[str, str] | None,
     wait_seconds: float, on_status: StatusCallback,
@@ -96,8 +133,10 @@ def login_visible(
     有保存的账号密码时先自动填表。没有时（比如这个网站用 Google 账号授权登录）直接等人在窗口里登录。
     登录成功后只保存登录状态；没有填过账号密码的网站，程序里不会存它的密码。
     """
+    login = session.login_browser()
+    if login.normal_available() and not creds:  # 没有保存账号密码：像平时一样打开 Chrome，由人登录
+        return _login_in_normal_chrome(session, login, wallet, wait_seconds, on_status)
     try:
-        login = session.login_browser()
         context, page, capture = login.open(wallet)
     except RuntimeError as exc:  # 登录窗口打不开的原因已经写成看得懂的说明
         return WebResult(wallet.id, "error", str(exc))

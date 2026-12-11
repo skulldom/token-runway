@@ -8,7 +8,7 @@ import time
 
 from .config import WalletConfig
 from .secrets_store import SecretsStore
-from .grok_local import read_weekly_left_from_cli
+from .grok_local import GrokWeekly, read_weekly_from_cli
 from .web_extract import Reading
 from .web_result import WebResult
 
@@ -30,7 +30,7 @@ class BatchReader:
     GROK_CLI_CACHE_SECONDS = 3600  # 启动一次 Grok Build 要十几秒，读到的结果用一个小时
 
     def __init__(self, store: SecretsStore, proxy: str = "", grok_cli: bool = False,
-                 weekly_reader: Callable[[], float | None] = read_weekly_left_from_cli) -> None:
+                 weekly_reader: Callable[[], "GrokWeekly | None"] = read_weekly_from_cli) -> None:
         self._store = store
         self._proxy = proxy
         self._session = None
@@ -45,22 +45,27 @@ class BatchReader:
         return self._session
 
     def read(self, wallet: WalletConfig) -> WebResult:
-        if wallet.id == "grok" and self._grok_cli and not (
-            self._store.session("grok") or self._store.credentials("grok")
-        ):
-            return self._read_grok_cli()
+        if wallet.id == "grok" and self._grok_cli:  # Grok 优先用本机 Grok Build 读；读不到再用网页登录状态
+            result = self._read_grok_cli()
+            if result.status == "ok" or not (self._store.session("grok") or self._store.credentials("grok")):
+                return result  # 读到了，或者没有网页登录可用：都用 Grok Build 的结果，卡片上写明原因
+            fallback = self._browser().read(wallet)
+            if fallback.status == "ok":
+                return fallback
+            return WebResult("grok", fallback.status, f"{fallback.message}。本机 Grok Build 也没读到本周额度")
         return self._browser().read(wallet)
 
     def _read_grok_cli(self) -> WebResult:
         """用本机 Grok Build 自己的登录读本周额度，不需要网页登录。"""
         if self._grok_cache and time.monotonic() - self._grok_cache[0] < self.GROK_CLI_CACHE_SECONDS:
             return self._grok_cache[1]
-        left = self._weekly_reader()
-        if left is None:
-            result = WebResult("grok", "not_found", "没能从本机 Grok Build 读到本周额度。也可以点「用浏览器登录」，在网页上读取")
+        weekly = self._weekly_reader()
+        if weekly is None:
+            result = WebResult("grok", "not_found", "没能从本机 Grok Build 读到本周额度")
         else:
             result = WebResult("grok", "ok", reading=Reading(
-                remaining=left, used=100 - left, total=100, unit="%", path="Grok Build",
+                remaining=weekly.left, used=weekly.used if weekly.used is not None else 100 - weekly.left,
+                total=100, unit="%", reset_at=weekly.resets_at, path="Grok Build",
             ))
         self._grok_cache = (time.monotonic(), result)
         return result

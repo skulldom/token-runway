@@ -135,8 +135,8 @@ def extract_from_payloads(
 ) -> Reading | None:
     """从页面请求到的多份 JSON 里找余额（url, 内容）。"""
     readings = [r for _url, payload in payloads if (r := extract_from_json(payload, weekly, now)) is not None]
-    newapi = extract_newapi(payloads)
-    return _pick(readings + ([newapi] if newapi is not None else []))
+    special = [reading for reading in (extract_newapi(payloads), extract_credit_plan(payloads, now)) if reading is not None]
+    return _pick(readings + special)
 
 
 def _number_named(node: object, name: str) -> float | None:
@@ -155,6 +155,47 @@ def _number_named(node: object, name: str) -> float | None:
             if found is not None:
                 return found
     return None
+
+
+def extract_credit_plan(payloads: list[tuple[str, object]], now: datetime | None = None) -> "Reading | None":
+    """按月购买套餐的站点（蚂蚁 Token Plan）：几个套餐同时生效时，取最早到期的那一个，也就是当前在用的。
+
+    页面「规模版」那一块显示的已用 / 总量 / 剩余 / 到期天数，都是这一档的。
+    """
+    for _url, payload in payloads:
+        packages = _number_named_list(payload, "activePackages")
+        if not packages:
+            continue
+        with_expiry = [item for item in packages if isinstance(item.get("expireDays"), (int, float))]
+        if not with_expiry:
+            continue
+        current = min(with_expiry, key=lambda item: item["expireDays"])
+        total = current.get("totalCredit")
+        remaining = current.get("remainingCredit")
+        if not isinstance(total, (int, float)) or not isinstance(remaining, (int, float)):
+            continue
+        return Reading(remaining=remaining, used=total - remaining, total=total, score=9,
+                       expires_at=(now or now_local()) + timedelta(days=current["expireDays"]),
+                       path="activePackages[当前月]")
+    return None
+
+
+def _number_named_list(node: object, name: str) -> list[dict]:
+    """整份数据里第一个叫这个名字的列表（列表里都是对象）。"""
+    if isinstance(node, dict):
+        value = node.get(name)
+        if isinstance(value, list) and all(isinstance(item, dict) for item in value):
+            return value
+        for item in node.values():
+            found = _number_named_list(item, name)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _number_named_list(item, name)
+            if found:
+                return found
+    return []
 
 
 def extract_newapi(payloads: list[tuple[str, object]]) -> "Reading | None":

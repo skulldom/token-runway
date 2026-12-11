@@ -172,11 +172,13 @@ def test_without_ccswitch_the_browser_is_used(tmp_path):
 
 
 def test_grok_weekly_left_is_parsed_from_the_cli_screen():
-    from token_runway.grok_local import parse_weekly_left
+    from datetime import datetime, timezone
+    from token_runway.grok_local import parse_weekly
     screen = "\x1b[2J\x1b[H  目录\x1b[0m\r\n  Weekly limit left: 8% · Grok 4.7 (high)\r\n"
-    assert parse_weekly_left(screen) == 8
-    assert parse_weekly_left("Weekly limit left: 42.5%") == 42.5
-    assert parse_weekly_left("没有这一行") is None
+    now = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    assert parse_weekly(screen, now).left == 8
+    assert parse_weekly("Weekly limit left: 42.5%", now).left == 42.5
+    assert parse_weekly("没有这一行", now) is None
 
 
 def test_grok_balance_is_read_from_the_local_cli_when_there_is_no_web_login(tmp_path):
@@ -192,7 +194,8 @@ def test_grok_balance_is_read_from_the_local_cli_when_there_is_no_web_login(tmp_
 
     def weekly_reader():
         calls.append(1)
-        return 8.0
+        from token_runway.grok_local import GrokWeekly
+        return GrokWeekly(left=8.0)
 
     reader = BatchReader(store, grok_cli=True, weekly_reader=weekly_reader)
     wallet = WalletConfig(id="grok", title="Grok", login_url="https://grok.com/dashboard", window="weekly")
@@ -208,3 +211,28 @@ def test_grok_balance_is_read_from_the_local_cli_when_there_is_no_web_login(tmp_
         return None
 
     assert BatchReader(store, grok_cli=True, weekly_reader=no_cli).read(wallet).status == "not_found"
+
+
+def test_login_browser_normal_mode_needs_an_installed_chrome(tmp_path):
+    from token_runway.login_browser import LoginBrowser
+    missing = LoginBrowser(lambda: None, tmp_path / "profile", None, use_chrome=True, chrome_exe=tmp_path / "没有的chrome.exe")
+    assert missing.normal_available() is False and missing.open_normal("https://x.example") is False
+    fake_exe = tmp_path / "chrome.exe"
+    fake_exe.write_text("", encoding="utf-8")
+    fake = LoginBrowser(lambda: None, tmp_path / "profile", None, use_chrome=True, chrome_exe=fake_exe)
+    assert fake.normal_available() is True
+
+
+def test_grok_usage_window_is_parsed_with_its_reset_time():
+    from datetime import datetime, timedelta, timezone
+    from token_runway.grok_local import parse_weekly
+    now = datetime(2026, 12, 11, 16, 0, tzinfo=timezone(timedelta(hours=8)))
+    screen = "\r\n Weekly limit (SuperGrok)\r\n Resets: December 14, 11:00\r\n\r\n 92%\r\n Weekly limit left: 8% · Grok 4.7 (high)\r\n"
+    weekly = parse_weekly(screen, now)
+    assert (weekly.left, weekly.used) == (8, 92)
+    assert weekly.resets_at == datetime(2026, 12, 14, 11, 0, tzinfo=timezone(timedelta(hours=8)))
+    only_status = parse_weekly("  Weekly limit left: 42% · Grok 4.7\r\n", now)  # 没打开 /usage：只有剩余
+    assert (only_status.left, only_status.resets_at) == (42, None)
+    assert parse_weekly("什么都没有", now) is None
+    next_year = parse_weekly(screen.replace("December 14", "January 3"), datetime(2026, 12, 28, tzinfo=now.tzinfo))
+    assert next_year.resets_at.year == 2027  # 已经过去的日期是明年的
