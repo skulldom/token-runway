@@ -150,6 +150,9 @@ class BrowserSession:
             return WebResult(wallet.id, "session_expired", "登录态已失效")
         reading = self.extract(wallet, capture, page)
         if reading is None:
+            if capture.skipped:  # 写进日志：读不到余额时，对照这份清单就知道该给 xhr_url_patterns 补哪个关键词
+                shown = "、".join(capture.skipped[:15]) + (f" 等 {len(capture.skipped)} 个" if len(capture.skipped) > 15 else "")
+                LOG.info("%s：没找到余额。页面还请求过这些接口，地址里没有余额关键词所以没收集：%s", wallet.id, shown)
             return WebResult(wallet.id, "not_found", "没找到周额度" if wallet.weekly else "页面上没找到剩余额度")
         self.store.set_session(wallet.id, context.storage_state())
         return WebResult(wallet.id, "ok", reading=reading)

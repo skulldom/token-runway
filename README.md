@@ -153,6 +153,8 @@ python -m token_runway
 | `dom_selectors` | 页面上显示余额的元素。例如 `"remaining": ".balance-value"` |
 | `xhr_url_patterns` | 余额接口的地址里包含的关键词。程序默认只监听地址里带 `balance`、`user`、`status` 等词的接口，接口地址比较特殊时在这里补上 |
 
+不知道该补哪个关键词时，打开 `logs\token-runway.log` 看最近一次读取：没找到余额时，日志里会列出这个页面请求过、但因为地址里没有关键词而没收集的接口地址。余额所在的那个接口，取它地址里有代表性的一段填进 `xhr_url_patterns`。例如天翼云的额度接口是 `/console/productResource/list`，关键词是 `productResource`（这个已经加进默认关键词，不用再填）。
+
 有的网站会把登录状态保存在浏览器的本地存储里，而不只是 Cookie。这类网站登录成功后，看板可能仍然读不到，需要单独适配。
 
 ### 模型名单

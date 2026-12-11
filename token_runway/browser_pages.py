@@ -21,6 +21,7 @@ LOG = get_logger("browser")
 DEFAULT_URL_PATTERNS = (
     "balance", "quota", "usage", "credit", "wallet", "remain", "subscription", "plan",
     "limit", "billing", "account", "profile", "dashboard", "user", "info", "/me", "status",
+    "productresource",  # 天翼云的额度接口 /console/productResource/list
 )
 LOGIN_URL_RE = re.compile(r"(login|signin|sign-in|sign_in|/auth|sso|passport|authorize)")
 
@@ -73,6 +74,7 @@ class JsonCapture:
     def __init__(self, wallet: WalletConfig, patterns: tuple[str, ...] | None = None) -> None:
         self._patterns = [p.lower() for p in (patterns or wallet.xhr_url_patterns or DEFAULT_URL_PATTERNS)]
         self.payloads: list[tuple[str, object]] = []
+        self.skipped: list[str] = []  # 页面请求过、但地址不含关键词所以没收集的接口（只记路径，不含参数）
 
     def attach(self, page: Page) -> None:
         page.on("response", self._on_response)
@@ -80,6 +82,10 @@ class JsonCapture:
     def _on_response(self, response: Response) -> None:
         url = response.url.lower()
         if not any(pattern in url for pattern in self._patterns):
+            if "json" in response.headers.get("content-type", "").lower():
+                path = urlsplit(response.url).path
+                if path not in self.skipped:
+                    self.skipped.append(path)
             return
         if "json" not in response.headers.get("content-type", "").lower():
             return

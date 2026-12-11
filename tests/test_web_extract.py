@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from token_runway.browser_pages import JsonCapture
+from token_runway.config import WalletConfig
 from token_runway.web_extract import extract_by_paths, extract_from_json, extract_from_payloads
 
 TZ = timezone(timedelta(hours=8))
@@ -174,3 +176,68 @@ def test_resource_list_site_shows_the_purchased_quota_not_the_free_one():
 def test_resource_list_with_only_a_free_quota_still_shows_it():
     payload = {"data": {"list": [{"balanceInit": 100.0, "balanceValue": 30.0, "unitName": "百万Tokens", "isFree": True}]}}
     assert extract_from_payloads([("/x", payload)], now=NOW).remaining == 30
+
+
+class _Response:
+    """假的接口返回：只需要地址、响应头和 JSON 内容。"""
+
+    def __init__(self, url: str, payload: object) -> None:
+        self.url, self._payload = url, payload
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"content-type": "application/json"}
+
+    def json(self) -> object:
+        return self._payload
+
+
+def _teleai_page(capture) -> None:
+    """模拟天翼云额度页加载时请求到的接口：额度在 yuLiangList 里，每个模型有免费档，只有一个有已购档。"""
+    base = "https://console.teleai.com.cn/teleai-api"
+    free = {"balanceInit": 100.0, "balanceValue": 100.0, "unitName": "百万Tokens", "isFree": True}
+    bought = {"balanceInit": 1000.0, "balanceValue": 928.0, "unitName": "百万Tokens", "isFree": False}
+    for url, payload in [
+        ("/upms/public/operUser/getMyInfo", {"data": {"accountName": "某人", "userType": 1}}),
+        ("/consoleDashboard/getBalance", {"data": 12.5}),
+        ("/console/productResource/list", {"data": {"total": 3, "list": [
+            {"prodName": "Xing4.1-Preview", "yuLiangList": [free, bought], "rpmNum": "2", "tpmNum": "1000"},
+            {"prodName": "Xing4.0-29B-A4B", "yuLiangList": [free], "rpmNum": "2", "tpmNum": "1000"}]}}),
+        ("/console/productResource/list", {"data": {"total": 41, "list": [
+            {"prodName": "DeepSeek", "yuLiangList": [free]}, {"prodName": "Xing4.1-Preview", "yuLiangList": [free, bought]}]}}),
+        ("/console/productResource/receiveFreeResourcePopWinBatch", {"data": [{"specSize": 100, "specUnit": "百万Tokens"}]}),
+        ("/mulu/queryMuluListAll", {"data": [{"muluName": "模型市场"}]}),
+    ]:
+        capture._on_response(_Response(base + url, payload))
+
+
+def test_resource_list_interface_is_collected_without_extra_config():
+    # 天翼云的额度接口地址里没有 balance、quota 这类词：默认也要收集到它，不用在配置里补关键词
+    wallet = WalletConfig(id="teleai", title="天翼云", login_url="https://console.teleai.com.cn/x")
+    capture = JsonCapture(wallet)
+    _teleai_page(capture)
+    # 同一个目录下的其他接口也会一起收集进来，不能干扰结果
+    assert [url.rsplit("/", 1)[-1] for url, _payload in capture.payloads] == [
+        "getMyInfo", "getBalance", "list", "list", "receiveFreeResourcePopWinBatch"]
+    reading = extract_from_payloads(capture.payloads, now=NOW)
+    assert (reading.remaining, reading.used, reading.total) == (928, 72, 1000)
+    assert reading.unit == "百万 Tokens"
+
+
+def test_interfaces_left_out_are_listed_for_the_log():
+    # 没收集的接口地址记在清单里（只有路径，不带参数），读到余额时写进日志
+    wallet = WalletConfig(id="x", title="x", login_url="https://x.test/")
+    capture = JsonCapture(wallet)
+    _teleai_page(capture)
+    capture._on_response(_Response("https://x.test/api/list?token=abc", {"data": []}))
+    capture._on_response(_Response("https://x.test/api/list?token=abc", {"data": []}))  # 同一个接口只记一次
+    assert capture.skipped == ["/teleai-api/mulu/queryMuluListAll", "/api/list"]
+
+
+def test_a_keyword_added_in_config_still_decides_what_is_collected():
+    # 配置里写了关键词时只按配置来
+    wallet = WalletConfig(id="x", title="x", login_url="https://x.test/", xhr_url_patterns=["myservice"])
+    capture = JsonCapture(wallet)
+    _teleai_page(capture)
+    assert capture.payloads == []
+    assert len(capture.skipped) == 5  # list 这个接口请求了两次，只记一次
