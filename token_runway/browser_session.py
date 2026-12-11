@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from playwright.sync_api import Browser, BrowserContext, Error as PlaywrightError, Page, Playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 if TYPE_CHECKING:  # 只在类型标注里用到，不产生运行时的相互导入
+    from .login_browser import LoginBrowser
     from .model_result import ModelListResult
 
 from .app_logging import get_logger
@@ -30,29 +32,71 @@ SETTLE_MS = 1500       # 空闲后再等一会儿，慢一点的余额请求才�
 
 
 class BrowserSession:
-    def __init__(self, store: SecretsStore, proxy: str = "") -> None:
+    def __init__(
+        self, store: SecretsStore, proxy: str = "", profile_dir: Path | None = None, use_chrome: bool = True
+    ) -> None:
         self.store = store
         self._proxy = {"server": proxy} if proxy else None  # 访问网页账号要走代理时才设
         self._playwright: Playwright | None = None
         self._browsers: dict[bool, Browser] = {}
+        self._profile_dir = profile_dir  # 登录窗口用的浏览器配置目录；不传就用看板自己的
+        self._use_chrome = use_chrome    # 登录窗口用本机安装的 Chrome；测试里关掉，改用自带的浏览器
+        self._login_browser = None
 
-    def _browser(self, visible: bool) -> Browser:
-        if visible not in self._browsers:
-            if self._playwright is None:
-                self._playwright = sync_playwright().start()
-            self._browsers[visible] = self._playwright.chromium.launch(
-                headless=not visible, proxy=self._proxy,
+    def _get_playwright(self) -> Playwright:
+        if self._playwright is None:
+            self._playwright = sync_playwright().start()
+        return self._playwright
+
+    def login_browser(self) -> "LoginBrowser":
+        """登录用的浏览器：本机 Chrome 加看板专用的配置目录。"""
+        from .login_browser import LoginBrowser, profile_dir  # 用到时才加载，避免两个文件互相导入
+
+        if self._login_browser is None:
+            self._login_browser = LoginBrowser(
+                self._get_playwright, self._profile_dir or profile_dir(), self._proxy, self._use_chrome,
             )
-        return self._browsers[visible]
+        return self._login_browser
+
+    # 「可见」的三种情况：后台（没有窗口）；弹到眼前的窗口（登录时用）；有窗口但放在屏幕外面
+    BACKGROUND, WINDOW, OFFSCREEN = "background", "window", "offscreen"
+
+    def _browser(self, mode: str) -> Browser:
+        if mode not in self._browsers:
+            playwright = self._get_playwright()
+            if mode == self.BACKGROUND:
+                self._browsers[mode] = playwright.chromium.launch(headless=True, proxy=self._proxy)
+            else:  # 带窗口的浏览器：有的网站只放行这种。放在屏幕外面，登录窗口才会出现在眼前
+                self._browsers[mode] = playwright.chromium.launch(
+                    headless=False, proxy=self._proxy,
+                    args=["--window-position=-32000,-32000", "--window-size=1280,900"]
+                    if mode == self.OFFSCREEN else [],
+                )
+        return self._browsers[mode]
+
+    @staticmethod
+    def _drop_verification_cookies(session: dict | None) -> dict | None:
+        """去掉 Cloudflare 的验证 Cookie（cf_clearance、__cf_bm、_cfuvid 这类）。"""
+        if not session:
+            return session
+        kept = [c for c in session.get("cookies", [])
+                if not str(c.get("name", "")).lower().startswith(("cf_", "__cf", "_cf"))]
+        return {**session, "cookies": kept}
 
     def open_page(
-        self, wallet: WalletConfig, visible: bool, session: dict | None = None
+        self, wallet: WalletConfig, visible: bool | str = False, session: dict | None = None
     ) -> tuple[BrowserContext, Page, JsonCapture]:
-        """开一个干净的浏览器环境和一个页面。session 是之前保存的登录态。"""
-        browser = self._browser(visible)
+        """开一个干净的浏览器环境和一个页面。session 是之前保存的登录态。
+
+        visible：False 是后台浏览器；True 是弹到眼前的窗口；OFFSCREEN 是放在屏幕外面的窗口。
+        """
+        mode = visible if isinstance(visible, str) else (self.WINDOW if visible else self.BACKGROUND)
+        if wallet.needs_window and mode == self.BACKGROUND:
+            mode = self.OFFSCREEN  # 这个网站的后台浏览器会被拦，改用屏幕外的窗口
+        browser = self._browser(mode)
         options: dict[str, Any] = {"viewport": {"width": 1280, "height": 860}}
         if session:
-            options["storage_state"] = session
+            options["storage_state"] = self._drop_verification_cookies(session) if wallet.drop_verification_cookies else session
         context = browser.new_context(**options)
         capture = JsonCapture(wallet)
         context.on("page", capture.attach)
@@ -70,25 +114,26 @@ class BrowserSession:
         return None
 
     def extract(self, wallet: WalletConfig, capture: JsonCapture, page: Page) -> Reading | None:
-        """先看页面请求到的余额接口，再看配置的元素，最后看页面文字。"""
+        """先看页面请求到的余额接口，再看配置里指定的页面元素，最后看页面文字。"""
         if wallet.json_paths:
-            for _url, payload in capture.payloads:  # 配了精确路径就只用它
-                reading = extract_by_paths(payload, wallet.json_paths)
-                if reading is not None:
-                    return reading
+            reading = next((found for _url, payload in capture.payloads
+                            if (found := extract_by_paths(payload, wallet.json_paths)) is not None), None)
         else:
             reading = extract_from_payloads(capture.payloads, weekly=wallet.weekly)
-            if reading is not None:
-                return reading
-        if wallet.dom_selectors:
+        if reading is None and wallet.dom_selectors:
             reading = extract_by_selectors(page, wallet.dom_selectors)
-            if reading is not None:
-                return reading
+        if reading is not None and reading.unit is not None:
+            return reading
         try:
             chunks: list[str] = page.evaluate(CHUNK_JS)
         except PlaywrightError:
-            return None
-        return extract_from_text(chunks, weekly=wallet.weekly)
+            return reading  # 页面文字读不了：已经读到的数字照用
+        on_page = extract_from_text(chunks, weekly=wallet.weekly)
+        if reading is None:
+            return on_page
+        if on_page is not None and reading.unit is None:
+            reading.unit = on_page.unit  # 接口里没写单位：按页面上的货币符号来（$ 就是美元）
+        return reading
 
     def read_in_context(
         self, wallet: WalletConfig, context: BrowserContext, page: Page, capture: JsonCapture
@@ -141,6 +186,9 @@ class BrowserSession:
             except PlaywrightError as exc:
                 LOG.warning("关闭浏览器时出错：%s", exc.__class__.__name__)
         self._browsers.clear()
+        if self._login_browser is not None:
+            self._login_browser.close()
+            self._login_browser = None
         if self._playwright is not None:
             self._playwright.stop()
             self._playwright = None

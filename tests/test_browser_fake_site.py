@@ -29,7 +29,9 @@ def site():
 
 @pytest.fixture
 def session(tmp_path):
-    browser_session = BrowserSession(SecretsStore(tmp_path / "secrets.dpapi"))
+    # 用临时的浏览器配置目录和自带的浏览器，不碰本机的 Chrome
+    browser_session = BrowserSession(SecretsStore(tmp_path / "secrets.dpapi"),
+                                     profile_dir=tmp_path / "browser-profile", use_chrome=False)
     yield browser_session
     browser_session.close()
 
@@ -106,17 +108,68 @@ def test_headless_login_reports_verification(site, session):
 
 def test_visible_login_after_manual_verification(site, session):
     site.require_verification = True
-    site.auto_pass_verification = True
-    site.auto_pass_delay_ms = 13_000  # 比自动等待的 12 秒更久，所以会先提示「等待验证」
+    site.pass_on_demand = True  # 验证页等测试发话才通过，相当于人在窗口里点了验证
+
+    def on_status(wallet_id: str, status: str, message: str) -> None:
+        statuses.append((wallet_id, status))
+        site.verification_passed = True  # 程序提示「等待验证」之后，人完成了验证
+
     statuses: list[tuple[str, str]] = []
     result = login_visible(
-        session, wallet(site), {"username": USER, "password": site.password}, 60,
-        lambda wallet_id, status, message: statuses.append((wallet_id, status)),
+        session, wallet(site), {"username": USER, "password": site.password}, 60, on_status,
     )
     assert result.status == "ok"
     assert result.reading.remaining == 12.5
     assert statuses == [("fake", "waiting_verification")]
     assert session.store.session("fake")["cookies"]
+
+
+def test_visible_login_without_stored_credentials(site, session):
+    # 用 Google 这类第三方账号授权登录的网站：不存账号密码，由人在弹出的窗口里登录
+    site.auto_login_delay_ms = 3000
+    statuses: list[str] = []
+    result = login_visible(session, wallet(site), None, 30, lambda _wid, _status, message: statuses.append(message))
+    assert result.status == "ok"
+    assert session.store.credentials("fake") is None  # 没有保存账号密码
+    assert session.store.session("fake")["cookies"]  # 只保存了登录状态
+    assert statuses and "第三方账号授权" in statuses[0]
+
+
+def test_login_profile_is_reused_between_logins(site, session):
+    # 专用配置会保留：第二次打开登录窗口时，上次留下的网页本地存储还在（比如装过的插件的设置）
+    wallet_config = wallet(site)
+    site.require_verification = True
+    site.auto_pass_verification = True
+    site.auto_pass_delay_ms = 3000  # 比自动等待短，第一次登录不用人参与
+    login_visible(session, wallet_config, {"username": USER, "password": site.password}, 30, lambda *_: None)
+    profile = tmp_profile(session)
+
+    def mark_in_local_storage() -> None:
+        login = session.login_browser()
+        context, page, _capture = login.open(wallet_config)
+        page.goto(site.base_url + "/text-only")
+        page.evaluate("localStorage.setItem('tr-test', 'kept')")
+        login.close()
+
+    mark_in_local_storage()
+    login_visible(session, wallet_config, None, 30, lambda *_: None)   # 没填密码：配置里已有登录状态，直接就是登录后的页面
+    result = session.read(wallet_config)
+    assert result.status == "ok"
+
+
+def test_only_this_sites_cookies_are_saved(site, session):
+    from token_runway.login_browser import state_for_site
+    state = {"cookies": [{"name": "sid", "domain": f".{site.base_url.split('//')[1].split(':')[0]}", "value": "mine"},
+                         {"name": "google", "domain": ".google.com", "value": "other-account"}],
+             "origins": [{"origin": site.base_url, "localStorage": [{"name": "a", "value": "b"}]},
+                         {"origin": "https://accounts.google.com", "localStorage": [{"name": "c", "value": "d"}]}]}
+    kept = state_for_site(state, site.base_url)
+    assert [cookie["name"] for cookie in kept["cookies"]] == ["sid"]
+    assert [origin["origin"] for origin in kept["origins"]] == [site.base_url]
+
+
+def tmp_profile(session) -> Path:
+    return session._profile_dir
 
 
 def test_visible_login_times_out(site, session):
@@ -125,7 +178,7 @@ def test_visible_login_times_out(site, session):
         session, wallet(site), {"username": USER, "password": site.password}, 6, lambda *args: None,
     )
     assert result.status == "login_failed"
-    assert "验证超时" in result.message
+    assert "等待登录超时" in result.message
 
 
 def test_models_are_read_with_the_saved_login(site, session):
@@ -156,7 +209,7 @@ def test_models_missing_on_the_page_are_reported(site, session):
 
 
 def test_closed_window_leaves_no_active_page(session):
-    context = session._browser(visible=False).new_context()
+    context = session._browser(session.BACKGROUND).new_context()
     assert _active_page(context) is None
     page = context.new_page()
     assert _active_page(context) is page

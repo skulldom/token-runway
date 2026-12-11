@@ -12,8 +12,13 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from .app_logging import get_logger
-from .config import AppConfig, WalletConfig
+from .api_models import ApiResult, fetch_models
+from .ccswitch import find_source
+from pathlib import Path
+
+from .config import DEFAULT_API_HOSTS, AppConfig, WalletConfig
 from .model_result import ModelListResult
+from .grok_local import XAI_API, local_token
 from .model_store import FAILED, NOT_FOUND, NO_SESSION, NOT_PROVIDED, OK, ModelStore
 from .timeutil import now_local
 from .usage_desk import KNOWN_PROVIDERS, UsageProvider
@@ -68,6 +73,8 @@ class ModelWatcher:
         self._stop = threading.Event()
         self._forced: set[str] = set()  # 刚登录成功的网站，下一次查询一定要带上
         self._forced_lock = threading.Lock()
+        ccswitch_db = config.ccswitch_db.strip()
+        self._ccswitch_db = Path(ccswitch_db) if ccswitch_db else None
         self._forced.update(k for k in models.keys() if models.get(k).state == NOT_FOUND)
         self._thread: threading.Thread | None = None
 
@@ -108,6 +115,11 @@ class ModelWatcher:
         now = now_local()
         changes: list[ModelChange] = []
         due_wallets = [w for w in self.config.wallets if self._due(web_key(w.id), now)]
+        for wallet in list(due_wallets):  # 先用接口密钥查，能查到的就不用再打开网页
+            result = self._query_api(wallet)
+            if result is not None:
+                due_wallets.remove(wallet)
+                changes += [change for change in [self._record(wallet, result, now, "接口")] if change is not None]
         if due_wallets:
             reader = self._new_reader()
             try:
@@ -144,7 +156,36 @@ class ModelWatcher:
                 return title
         return name
 
+    def _query_api(self, wallet: WalletConfig) -> ApiResult | None:
+        """用接口密钥向网站查询模型名单。这一家没有可用密钥时返回 None，交给网页登录状态去读。"""
+        if wallet.id == "grok" and self.config.use_grok_login:
+            token, note = local_token()
+            if token is not None:
+                return fetch_models(XAI_API, token)
+            if note and not wallet.api_host:  # 本机 Grok 登录过但已过期：在卡片上写明，不去打开网页
+                return ApiResult("error", note)
+        if not self.config.use_ccswitch:
+            return None
+        host = wallet.api_host or DEFAULT_API_HOSTS.get(wallet.id, "")
+        source = find_source(host, self._ccswitch_db) if host else None
+        if source is None:
+            return None
+        return fetch_models(source.base_url, source.api_key)
+
+    def _record(self, wallet: WalletConfig, result: ApiResult, now: datetime, source: str) -> ModelChange | None:
+        """把接口查到的结果记下来。"""
+        key = web_key(wallet.id)
+        cleared = self.models.cleared_count(key)
+        if result.status == "ok":
+            record = self.models.succeed(key, result.models, source, now, cleared)
+            self._on_change()
+            return ModelChange(key, wallet.title, record.added, record.removed) if record.changed else None
+        self.models.fail(key, NOT_FOUND if result.status == "not_found" else FAILED, result.message, now, cleared)
+        self._on_change()
+        return None
+
     def _check_wallet(self, reader: object, wallet: WalletConfig, now: datetime) -> ModelChange | None:
+        """用保存的网页登录状态读模型名单。"""
         key = web_key(wallet.id)
         cleared = self.models.cleared_count(key)
         try:
@@ -157,23 +198,26 @@ class ModelWatcher:
             self._on_change()
             return ModelChange(key, wallet.title, record.added, record.removed) if record.changed else None
         state = {"no_session": NO_SESSION, "not_found": NOT_FOUND}.get(result.status, FAILED)
-        self.models.fail(key, state, result.message, now)
+        self.models.fail(key, state, result.message, now, cleared)
         self._on_change()
         return None
 
     def _check_desk(self, now: datetime) -> list[ModelChange]:
         """用量台四家：快照里带了模型名就用，没带就写明，不另外登录。"""
+        due = [desk_key(key) for key, _name, _words in KNOWN_PROVIDERS if self._due(desk_key(key), now)]
         try:
             providers = {p.key: p for p in self._desk_reader()}
         except Exception as exc:
             LOG.warning("查模型名单时读不到用量台（%s）", exc.__class__.__name__)
-            for key, _name, _words in KNOWN_PROVIDERS:
-                self.models.fail(desk_key(key), FAILED, DESK_UNREACHABLE, now)
+            for key in due:
+                self.models.fail(key, FAILED, DESK_UNREACHABLE, now)
             self._on_change()
             return []
         changes: list[ModelChange] = []
         for provider_key, title, _words in KNOWN_PROVIDERS:
             key = desk_key(provider_key)
+            if key not in due:  # 只处理这一轮到期的，别把没到期的几家的查询时间也刷新掉
+                continue
             provider = providers.get(provider_key)
             if provider is None:
                 self.models.fail(key, FAILED, "用量台没有返回这一家", now)

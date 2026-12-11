@@ -2,3 +2,4 @@
 playwright>=1.62
 pywebview>=6.0
 requests>=2.32
+pywinpty>=2.0; sys_platform == "win32"  # 在后台终端里运行 Grok Build，读取本周额度

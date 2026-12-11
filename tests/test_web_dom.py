@@ -59,3 +59,14 @@ def test_reset_time_is_read():
 
 def test_text_without_number_is_not_found():
     assert extract_from_text(["余额", "暂无数据"], now=NOW) is None
+
+
+def test_label_and_amount_in_neighbouring_blocks():
+    # 「剩余额度」和「$10.18」是页面上相邻的两块，拼成一行后再识别
+    reading = extract_from_text(["剩余额度 正常 $10.18 近 24 小时消耗 $0 可用时长 暂无使用记录"], now=NOW)
+    assert (reading.remaining, reading.unit) == (10.18, "美元")
+
+
+def test_usage_and_total_are_not_taken_as_the_balance():
+    reading = extract_from_text(["余额 $115.03 已使用 $84.97 / $200.00 42%"], now=NOW)
+    assert (reading.remaining, reading.used, reading.total) == (115.03, 84.97, 200)

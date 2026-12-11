@@ -80,7 +80,7 @@ def estimate_weekly(
     """周额度钱包：天数是距下次重置；本周快照够时，再算重置前会不会用完。"""
     result = Runway(basis="reset", days_to_reset=days_until(reset_at, now))
     if reset_at is None or used is None or total is None:
-        result.note = "缺少已用、总量或下次重置时间"
+        result.note = "没有下次重置时间，只显示本周剩余"
         return result
     result.days = result.days_to_reset
     # 只用本周的快照：本周从 7 天前的重置开始。重置时间按周固定，所以按时间判断就够，

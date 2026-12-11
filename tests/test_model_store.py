@@ -122,3 +122,35 @@ def test_reading_the_list_a_different_way_sets_a_new_baseline(tmp_path):
     assert (record.baseline, record.added, record.removed) == (True, [], [])
     record = store.succeed("a", ["m-1", "m-2", "m-5"], "页面文字", LATER + timedelta(days=1))
     assert (record.added, record.removed) == (["m-5"], [])
+
+
+def test_each_reading_method_is_compared_with_its_own_previous_list(tmp_path):
+    # 接口读到 4 个；第二天接口没响应，改从页面文字读到 2 个；第三天接口恢复
+    store = ModelStore(tmp_path / "models.json")
+    store.succeed("a", ["m-1", "m-2", "m-3", "m-4"], "接口", NOW)
+    from_text = store.succeed("a", ["m-1", "m-2"], "页面文字", NOW + timedelta(days=1))
+    assert (from_text.baseline, from_text.removed) == (True, [])  # 不把读法的切换报成「下架 2 个」
+    back = store.succeed("a", ["m-1", "m-2", "m-3", "m-4", "m-5"], "接口", NOW + timedelta(days=2))
+    assert (back.baseline, back.added, back.removed) == (False, ["m-5"], [])  # 和上一次接口读到的比，真正的新增不会漏
+    store.mark_notified("a")  # 这条新增已经通知过了
+    again = store.succeed("a", ["m-1", "m-2"], "页面文字", NOW + timedelta(days=3))
+    assert (again.added, again.removed) == ([], [])  # 页面文字这边名单没变，也不会重复提示
+
+
+def test_an_unsent_notification_survives_a_switch_of_reading_method(tmp_path):
+    store = ModelStore(tmp_path / "models.json")
+    store.succeed("a", ["m-1"], "接口", NOW)
+    store.succeed("a", ["m-1", "m-2"], "接口", NOW + timedelta(days=1))   # 有变化，但通知还没发出去
+    switched = store.succeed("a", ["m-1", "m-2"], "页面文字", NOW + timedelta(hours=2))
+    assert switched.added == ["m-2"] and store.pending() == ["a"]
+
+
+def test_a_failed_read_that_started_before_the_account_was_cleared_is_dropped(tmp_path):
+    store = ModelStore(tmp_path / "models.json")
+    store.succeed("a", ["m-1"], "接口", NOW)
+    started = store.cleared_count("a")
+    store.forget("a")
+    store.fail("a", "failed", "这次没读到模型", LATER, started)   # 读取期间账号被清除，之后读取失败
+    assert store.get("a").state == ""  # 没有把记录建回来
+    store.fail("a", "failed", "这次没读到模型", LATER)
+    assert store.get("a").state == "failed"

@@ -27,6 +27,19 @@ CHUNK_JS = """() => {
     }
     if (!wrapper) out.add(text);
   }
+  // 标签单独占一块、数字在紧挨着的下一块（比如「剩余额度」后面跟着「$10.18」）：把两块拼成一行
+  const LABEL = /^(账户余额|可用余额|剩余额度|剩余余额|当前余额|余额|剩余|可用额度|可用|积分|已使用|已用|使用量|总额|总量|到期时间|到期日)$/;
+  const clean2 = el => (el.innerText || '').replace(/\\s+/g, ' ').trim();
+  for (const el of document.querySelectorAll('body *')) {
+    const text = clean2(el);
+    if (el.children.length || !LABEL.test(text)) continue;
+    let box = el;
+    while (box.parentElement && clean2(box.parentElement).startsWith(text) && clean2(box.parentElement).length <= 16) box = box.parentElement;
+    for (let next = box.nextElementSibling, step = 0; next && step < 3; next = next.nextElementSibling, step++) {
+      const value = clean2(next);
+      if (value && value.length <= 40) { out.add(text + ' ' + value); if (/^[$¥￥]?\\s*[\\d,]/.test(value)) break; }
+    }
+  }
   return Array.from(out);
 }"""
 
@@ -34,11 +47,16 @@ _NUMBER = r"(-?[\d,]+(?:\.\d+)?)"
 _UNIT = r"(百万\s*[Tt]okens|[Mm]illion\s*[Tt]okens|美元|元|积分|点|[Tt]okens?)"
 _DATE = r"\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}\s*日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?"
 # 标签 + 可选货币符号 + 数字 + 可选单位
-_LABELED = r"(%s)\s*[:：]?\s*([$¥￥]?)\s*" + _NUMBER + r"\s*" + _UNIT + r"?"
-REMAIN_RE = re.compile(
-    _LABELED % r"余额|剩余|可用|积分|额度|remaining|balance|available|credits?|points?", re.IGNORECASE)
-USED_RE = re.compile(_LABELED % r"已用|已使用|使用量|used", re.IGNORECASE)
-TOTAL_RE = re.compile(_LABELED % r"总量|总额|上限|配额|total|limit", re.IGNORECASE)
+# 标签后面是金额。两种写法：标签后面直接是数字（可以带货币符号）；
+# 或者中间隔着几个字（比如状态「正常」），这时数字必须带货币符号，免得把「余额不足 5 个」里的 5 当成余额。
+_LABELLED = (r"(?P<label>%s)\s*[:：]?\s*(?:"
+             r"(?P<symbol>[$¥￥]?)\s*(?P<number>" + _NUMBER + r")\s*(?P<unit>" + _UNIT + r")?"
+             r"|[^$¥￥\d]{1,12}?\s*(?P<symbol2>[$¥￥])\s*(?P<number2>" + _NUMBER + r")\s*(?P<unit2>" + _UNIT + r")?)")
+REMAIN_RE = re.compile(_LABELLED % r"余额|剩余|可用|积分|额度|remaining|balance|available|credits?|points?", re.IGNORECASE)
+USED_RE = re.compile(_LABELLED % r"已用|已使用|使用量|used", re.IGNORECASE)
+TOTAL_RE = re.compile(_LABELLED % r"总量|总额|上限|配额|total|limit", re.IGNORECASE)
+# 「已使用 $84.97 / $200.00」：斜杠后面的是总额
+_SLASH_TOTAL = re.compile(_NUMBER + r"\s*(?:/|of|共)\s*[$¥￥]?\s*" + _NUMBER, re.IGNORECASE)
 EXPIRE_RE = re.compile(r"(到期时间|到期日期|到期|有效期至|有效期|expires?(?:\s+at|\s+on)?|expiry|expiration)\s*[:：]?\s*(" + _DATE + r")", re.IGNORECASE)
 RESET_RE = re.compile(r"(下次重置|重置时间|下次刷新|next\s+reset|resets?(?:\s+at|\s+in)?)\s*[:：]?\s*(.{1,40})", re.IGNORECASE)
 _DATE_LIKE = re.compile(_DATE)
@@ -57,7 +75,12 @@ def _find(pattern: re.Pattern[str], chunks: list[str]) -> list[tuple[float, str 
         matched = pattern.search(chunk)
         if matched is None:
             continue
-        label, symbol, number, unit = matched.groups()
+        label, symbol, number, unit, symbol2, number2, unit2 = (
+            matched.group("label"), matched.group("symbol"), matched.group("number"), matched.group("unit"),
+            matched.group("symbol2"), matched.group("number2"), matched.group("unit2"),
+        )
+        if number is None:  # 标签和数字之间隔着别的字：这时一定带货币符号
+            symbol, number, unit = symbol2, number2, unit2
         found.append((
             float(number.replace(",", "")),
             normalize_unit(unit) or _SYMBOL_UNITS.get(symbol) or _LABEL_UNITS.get(label.lower()),
@@ -99,6 +122,10 @@ def extract_from_text(chunks: list[str], weekly: bool = False, now: datetime | N
     remain = _unique(_find(REMAIN_RE, kept))
     used = _unique(_find(USED_RE, kept))
     total = _unique(_find(TOTAL_RE, kept))
+    if total is None and used is not None:  # 「已使用 $84.97 / $200.00」：跟着已用的那个数是总额
+        after_slash = _unique([(float(m.group(2).replace(",", "")), None) for c in kept if (m := _SLASH_TOTAL.search(c))])
+        if after_slash is not None:
+            total = (after_slash[0], used[1])
     if remain is None and used and total and total[0] >= used[0]:
         remain = (total[0] - used[0], used[1] or total[1])
     if remain is None:

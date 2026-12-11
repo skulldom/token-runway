@@ -15,7 +15,7 @@ from typing import Any
 
 from .timeutil import now_local, parse_datetime
 from .web_words import (
-    COUNTDOWN_WORDS, EXPIRE_WORDS, REMAIN_WORDS, RESET_WORDS, TOTAL_WORDS,
+    COUNTDOWN_WORDS, EXPIRE_WORDS, REMAIN_WORDS, RESET_WORDS, SPECIFIC_REMAIN_WORDS, TOTAL_WORDS,
     UNIT_KEYS, USED_WORDS, WEEK_WORDS, as_amount, has, normalize_unit, rejected, tokens, unit_from_tokens,
 )
 
@@ -48,12 +48,13 @@ def _first_time(fields: list[tuple[str, list[str], object]], words: tuple[str, .
 
 
 def _amount_field(
-    fields: list[tuple[str, list[str], object]], words: tuple[str, ...]
+    fields: list[tuple[str, list[str], object]], words: tuple[str, ...], positive: bool = False
 ) -> tuple[float, list[str]] | None:
+    """这个对象里第一个叫这个名字的数字。positive=True 时 0 和负数不要（总量是 0 没有意义）。"""
     for _key, key_words, value in fields:
         if has(key_words, words) and not rejected(key_words):
             amount = as_amount(value)
-            if amount is not None:
+            if amount is not None and not (positive and amount <= 0):
                 return amount, key_words
     return None
 
@@ -69,7 +70,7 @@ def _node_readings(
     reset_at = _first_time(fields, RESET_WORDS, now)
     bonus = (1 if unit else 0) + (1 if expires_at or reset_at else 0)
     used = _amount_field(fields, USED_WORDS)
-    total = _amount_field(fields, TOTAL_WORDS)
+    total = _amount_field(fields, TOTAL_WORDS, positive=True)
     found: list[Reading] = []
     for key, words, value in fields:
         if not has(words, REMAIN_WORDS) or rejected(words):
@@ -77,10 +78,17 @@ def _node_readings(
         amount = as_amount(value)
         if amount is None or (weekly and not has(path_words + words, WEEK_WORDS)):
             continue
+        # 字段名里写明「当前 / 剩余 / 可用」的更可信：有的接口里 balance 是总额，current_balance 才是余额
+        specific = 2 if has(words, SPECIFIC_REMAIN_WORDS) else 0
+        whole = total
+        if specific:  # 同一个对象里另有叫 balance 的数字，并且正好等于余额 + 已用：它是总额
+            plain = _amount_field([(k, w, v) for k, w, v in fields if w == ["balance"]], REMAIN_WORDS)
+            if plain and used and abs(plain[0] - amount - used[0]) < 0.01:
+                whole = plain
         found.append(Reading(
-            remaining=amount, used=used[0] if used else None, total=total[0] if total else None,
+            remaining=amount, used=used[0] if used else None, total=whole[0] if whole else None,
             unit=unit or unit_from_tokens(words), expires_at=expires_at, reset_at=reset_at,
-            score=3 + bonus, path=f"{path_text}.{key}",
+            score=3 + specific + bonus, path=f"{path_text}.{key}",
         ))
     if used and total and total[0] >= used[0]:
         if not weekly or has(path_words + used[1] + total[1], WEEK_WORDS):
@@ -127,7 +135,40 @@ def extract_from_payloads(
 ) -> Reading | None:
     """从页面请求到的多份 JSON 里找余额（url, 内容）。"""
     readings = [r for _url, payload in payloads if (r := extract_from_json(payload, weekly, now)) is not None]
-    return _pick(readings)
+    newapi = extract_newapi(payloads)
+    return _pick(readings + ([newapi] if newapi is not None else []))
+
+
+def _number_named(node: object, name: str) -> float | None:
+    """整份数据里第一个叫这个名字的数字。"""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == name and isinstance(value, (int, float)) and not isinstance(value, bool):
+                return float(value)
+        for value in node.values():
+            found = _number_named(value, name)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _number_named(item, name)
+            if found is not None:
+                return found
+    return None
+
+
+def extract_newapi(payloads: list[tuple[str, object]]) -> "Reading | None":
+    """NewAPI 类站点：/api/user/self 的 quota 是剩余额度，单位是「每个美元对应多少额度」（/api/status 的 quota_per_unit）。"""
+    per_unit = next((n for _url, payload in payloads if (n := _number_named(payload, "quota_per_unit"))), None)
+    if not per_unit or per_unit <= 0:
+        return None
+    for _url, payload in payloads:
+        quota, used = _number_named(payload, "quota"), _number_named(payload, "used_quota")
+        if quota is None or used is None:
+            continue
+        return Reading(remaining=quota / per_unit, used=used / per_unit, unit="美元", score=8,
+                       path=".quota ÷ quota_per_unit")
+    return None
 
 
 def resolve_path(payload: object, path: str) -> object | None:

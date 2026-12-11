@@ -20,7 +20,7 @@ LOG = get_logger("browser")
 # 页面自己请求的哪些地址可能是余额接口（地址里含这些词）
 DEFAULT_URL_PATTERNS = (
     "balance", "quota", "usage", "credit", "wallet", "remain", "subscription", "plan",
-    "limit", "billing", "account", "profile", "dashboard", "user", "info", "/me",
+    "limit", "billing", "account", "profile", "dashboard", "user", "info", "/me", "status",
 )
 LOGIN_URL_RE = re.compile(r"(login|signin|sign-in|sign_in|/auth|sso|passport|authorize)")
 

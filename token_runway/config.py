@@ -27,6 +27,16 @@ DEFAULT_WALLETS: list[dict[str, Any]] = [
 ]
 
 
+# 看板里的网站和 CC Switch 里接口域名的对应关系（域名里包含这段字的配置就是这一家）
+DEFAULT_API_HOSTS = {
+    "b-ai": "api.b.ai",
+    "sssaicode": "sssaicode",
+    "claudeagent": "claudeagent",
+    "ant-token-plan": "antdigital",
+    "teleai": "teleai",
+}
+
+
 @dataclass
 class WalletConfig:
     id: str
@@ -41,6 +51,14 @@ class WalletConfig:
     models_url: str = ""            # 模型页面的地址；留空用 login_url
     models_json_path: str = ""      # 接口返回里模型名单的字段路径，比如 data
     models_selector: str = ""       # 页面上放模型名单的元素选择器
+    # 有的人机验证（Cloudflare 一类）会一直拦住后台浏览器，只有带窗口的浏览器能通过。
+    # 打开这个开关后，这个网站改用带窗口的浏览器读取，窗口放在屏幕外面，不会弹到眼前。
+    needs_window: bool = False
+    # 保存下来的验证结果和当时的浏览器绑定，下次带着它反而通不过。打开后每次读取都不带旧的验证 Cookie。
+    drop_verification_cookies: bool = False
+    # 模型名单也可以用接口密钥向网站查询（比从页面上读可靠）。api_host 是这家接口地址的域名的一部分，
+    # 程序据此到本机 CC Switch 的配置里找到对应的密钥。留空表示不用这种方式。
+    api_host: str = ""
 
     @property
     def weekly(self) -> bool:
@@ -53,6 +71,10 @@ class AppConfig:
     usage_desk_base_url: str = ""
     verification_wait_minutes: int = 30
     browser_proxy: str = ""  # 浏览器访问网页账号要走的代理，比如 http://127.0.0.1:7897；不用代理就留空
+    desk_hidden: list[str] = field(default_factory=list)  # 用量台里不显示的那几家，比如 ["ant"]
+    use_ccswitch: bool = True   # 模型名单：用本机 CC Switch 里各家的接口密钥向网站查询
+    ccswitch_db: str = ""       # CC Switch 数据库的位置；留空用默认位置
+    use_grok_login: bool = True  # Grok 的模型名单：用本机 Grok 命令行工具留下的登录信息查询
     wallets: list[WalletConfig] = field(default_factory=list)
 
     def wallet(self, wallet_id: str) -> WalletConfig | None:
@@ -82,6 +104,9 @@ def _wallet_from(raw: dict[str, Any]) -> WalletConfig:
         models_url=str(raw.get("models_url") or ""),
         models_json_path=str(raw.get("models_json_path") or ""),
         models_selector=str(raw.get("models_selector") or ""),
+        needs_window=bool(raw.get("needs_window", False)),
+        drop_verification_cookies=bool(raw.get("drop_verification_cookies", False)),
+        api_host=str(raw.get("api_host") or DEFAULT_API_HOSTS.get(str(raw["id"]), "")),
     )
 
 
@@ -95,6 +120,10 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
         usage_desk_base_url=str(raw.get("usage_desk_base_url") or "").strip(),
         verification_wait_minutes=max(1, int(raw.get("verification_wait_minutes") or 30)),
         browser_proxy=str(raw.get("browser_proxy") or "").strip(),
+        desk_hidden=[str(name) for name in raw.get("desk_hidden", [])] if isinstance(raw.get("desk_hidden"), list) else [],
+        use_ccswitch=bool(raw.get("use_ccswitch", True)),
+        ccswitch_db=str(raw.get("ccswitch_db") or ""),
+        use_grok_login=bool(raw.get("use_grok_login", True)),
         wallets=wallets,
     )
 

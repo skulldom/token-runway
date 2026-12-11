@@ -17,7 +17,7 @@
   };
   const SOURCE = { json_paths: '指定字段', '页面元素': '页面元素', '页面文字': '页面文字' };
   const FAILED = ['session_expired', 'need_verification', 'login_failed', 'not_found', 'error'];
-  const CAN_LOGIN = ['session_expired', 'need_verification', 'login_failed'];
+  const CAN_LOGIN = ['need_credentials', 'session_expired', 'need_verification', 'login_failed'];
 
   const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -92,14 +92,16 @@
         <input name="password" type="password" placeholder="密码" autocomplete="off" required>
         <div class="row"><button class="btn primary" type="submit">保存并登录</button>
         <button class="btn" type="button" data-action="close-form">取消</button></div>
-        <p class="hint">会弹出浏览器窗口完成登录。账号和密码加密后只保存在这台电脑的当前用户下。</p>
+        <p class="hint">会弹出浏览器窗口完成登录。账号和密码加密后只保存在这台电脑的当前用户下。用 Google 等第三方账号授权登录的网站，不用填这里，点「取消」后用「用浏览器登录」。</p>
       </form>`;
     }
     const buttons = [];
     if (card.status === 'need_credentials') {
+      // 两种登录方式：填账号密码让程序自动登录；或者直接用浏览器登录（适合用 Google 等第三方账号授权的网站）
       buttons.push('<button class="btn primary" type="button" data-action="open-form">填写账号</button>');
-    } else if (card.has_credentials && CAN_LOGIN.includes(card.status)) {
-      buttons.push('<button class="btn primary" type="button" data-action="login">登录</button>');
+      buttons.push('<button class="btn" type="button" data-action="login">用浏览器登录</button>');
+    } else if (CAN_LOGIN.includes(card.status)) {
+      buttons.push(`<button class="btn primary" type="button" data-action="login">${card.has_credentials ? '登录' : '用浏览器登录'}</button>`);
     }
     return buttons.length ? `<div class="row">${buttons.join('')}</div>` : '';
   }

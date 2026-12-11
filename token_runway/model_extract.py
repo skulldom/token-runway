@@ -24,7 +24,7 @@ _NOISE_PREFIX = re.compile(
     r"unity|webkit|gecko|sqlite|openssl|cuda|tls|ssl|hsts|cors)[-._]?\d"
 )
 _FAMILY = re.compile(r"^(gpt|claude|glm|chatglm|qwen|deepseek|kimi|moonshot|gemini|grok|minimax|doubao|ernie|step|"
-                     r"internlm|llama|mistral|command|phi-)")
+                     r"internlm|llama|mistral|command|phi-|hunyuan|spark|nemotron|skywork)")
 
 
 def _clean(value: object) -> str | None:

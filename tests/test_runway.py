@@ -118,7 +118,7 @@ def test_weekly_without_enough_snapshots():
 
 
 def test_weekly_without_reset_time():
-    assert estimate_weekly([], NOW, 5, 100, None).note == "缺少已用、总量或下次重置时间"
+    assert estimate_weekly([], NOW, 5, 100, None).note == "没有下次重置时间，只显示本周剩余"
 
 
 def test_snapshot_store_round_trip(tmp_path):

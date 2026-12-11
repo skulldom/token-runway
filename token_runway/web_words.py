@@ -13,6 +13,8 @@ REMAIN_WORDS = ("balance", "remain", "remaining", "available", "left", "credit",
                 "余额", "剩余", "可用", "积分", "额度")
 # 已用
 USED_WORDS = ("used", "usage", "consumed", "consumption", "spent", "已用", "使用")
+# 明确写着「当前 / 剩余 / 可用」的余额字段，比只写 balance 的更可信
+SPECIFIC_REMAIN_WORDS = ("current", "remaining", "remain", "available", "left", "当前", "剩余", "可用")
 # 总量
 TOTAL_WORDS = ("total", "limit", "cap", "quota", "max", "总量", "总额", "上限", "配额")
 # 到期

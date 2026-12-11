@@ -22,7 +22,8 @@ RATIO_KEYS = (
 )
 RESET_AT_KEYS = ("reset_at", "next_reset", "next_reset_at", "reset_time", "resets_at", "refresh_at", "reset_date")
 RESET_IN_KEYS = (
-    "reset_in", "reset_in_seconds", "reset_seconds", "reset_after", "seconds_until_reset", "reset_countdown",
+    "reset_in", "reset_in_sec", "reset_in_secs", "reset_in_seconds", "reset_seconds", "reset_after",
+    "seconds_until_reset", "reset_countdown",
 )
 UNIT_KEYS = ("unit", "unit_name", "currency")
 
@@ -53,6 +54,8 @@ def parse_window(raw: dict[str, Any], now: datetime, label: str | None = None) -
             reset_at = now + timedelta(seconds=seconds)
     if ratio is None and used is not None and total and total > 0:
         ratio = max(0.0, min(1.0, (total - used) / total))
+    elif ratio is not None and used is not None and total and abs(total - used - ratio * total) > 0.03 * total:
+        used = total = None  # 「已用 / 总量」和剩余比例对不上：那两个数不是额度（比如是请求次数），不显示
     return UsageWindow(
         label=label or as_text(first_value(raw, WINDOW_LABEL_KEYS)) or "窗口",
         used=used,

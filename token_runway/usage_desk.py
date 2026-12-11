@@ -26,11 +26,12 @@ KNOWN_PROVIDERS: list[tuple[str, str, tuple[str, ...]]] = [
     ("minimax", "MiniMax Coding Plan", (r"minimax",)),
     ("zhipu", "智谱 GLM Coding Plan", (r"zhipu", r"glm", r"智谱")),
     ("volc", "火山方舟 Coding Plan", (r"volc\w*", r"ark", r"火山", r"方舟")),
-    ("ant", "蚂蚁数科 Coding Plan", (r"ant", r"蚂蚁")),
+    ("ant", "蚂蚁数科 Coding Plan", (r"ant\w*", r"蚂蚁")),
 ]
 PROVIDER_LIST_KEYS = ("snapshots", "data", "items", "providers", "results", "list")
-PROVIDER_ID_KEYS = ("provider", "id", "key", "slug")
-PROVIDER_NAME_KEYS = ("name", "title", "provider_name", "label", "provider", "id", "key", "slug")
+PROVIDER_ID_KEYS = ("provider", "provider_id", "id", "key", "slug")
+PROVIDER_NAME_KEYS = ("name", "display_name", "title", "provider_name", "label", "provider", "id", "key", "slug")
+DATA_KEYS = ("data", "usage", "snapshot")  # 这家的数据可能包在这样的字段里
 ERROR_KEYS = ("error", "err", "error_message")
 MESSAGE_KEYS = ("message", "detail", "reason")
 FAILED_STATUS = {"error", "failed", "fail", "invalid", "failure"}
@@ -88,6 +89,15 @@ def _error_text(item: dict[str, Any]) -> str | None:
     return None
 
 
+def _content_of(item: dict[str, Any]) -> dict[str, Any]:
+    """这一家里放实际内容的那一层：有 data 这样的字段时，把它和外层合在一起看。"""
+    for key in DATA_KEYS:
+        inner = item.get(key)
+        if isinstance(inner, dict):
+            return {**item, **inner}
+    return item
+
+
 def parse_snapshots(payload: object, now: datetime | None = None) -> list[UsageProvider]:
     """把 /api/snapshots 的返回归一成 UsageProvider 列表。"""
     now = now or now_local()
@@ -108,8 +118,9 @@ def parse_snapshots(payload: object, now: datetime | None = None) -> list[UsageP
             provider.ok = False
             provider.error = error
         else:
-            provider.windows = parse_windows(item, now)
-            provider.models = extract_models(item)
+            content = _content_of(item)  # 时间窗口和模型名单可能包在 data 这一层里面
+            provider.windows = parse_windows(content, now)
+            provider.models = extract_models(content)
         existing = merged.get(provider.key)
         if existing is None:
             merged[provider.key] = provider
@@ -123,7 +134,10 @@ def parse_snapshots(payload: object, now: datetime | None = None) -> list[UsageP
     return providers
 
 
-def fetch_snapshots(base_url: str, timeout: float = 10.0) -> list[UsageProvider]:
+DESK_TIMEOUT = 60.0  # 用量台要现查四家才返回，实测十几秒
+
+
+def fetch_snapshots(base_url: str, timeout: float = DESK_TIMEOUT) -> list[UsageProvider]:
     """请求用量台。报错信息里不带内网地址。"""
     url = base_url.rstrip("/") + "/api/snapshots"
     session = requests.Session()

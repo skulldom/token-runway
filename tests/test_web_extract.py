@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from token_runway.web_extract import extract_by_paths, extract_from_json, extract_from_payloads
 
 TZ = timezone(timedelta(hours=8))
@@ -90,7 +92,35 @@ def test_monthly_allowance_is_not_mistaken_for_a_bill():
 
 
 def test_contradicting_values_are_rejected():
-    assert extract_from_json({"balance": 10, "available_balance": 8}, now=NOW) is None
+    assert extract_from_json({"available_balance": 8, "current_balance": 9}, now=NOW) is None
+
+
+def test_a_field_that_says_remaining_wins_over_a_plain_balance():
+    # 有的接口里 balance 是总额，current_balance 才是余额
+    reading = extract_from_json({"balance": 200, "used": 84.97, "current_balance": 115.03, "daily_limit": 0}, now=NOW)
+    assert (reading.remaining, reading.used, reading.total) == (pytest.approx(115.03), pytest.approx(84.97), 200)
+    assert extract_from_json({"balance": 10, "available_balance": 8}, now=NOW).remaining == 8
+    assert extract_from_json({"balance": 10}, now=NOW).remaining == 10
+
+
+def test_a_zero_total_is_not_a_total():
+    assert extract_from_json({"used": 3, "limit": 0}, now=NOW) is None
+
+
+def test_subscription_site_where_another_endpoint_has_a_voucher_balance():
+    # sssaicode 的样子：订单接口里 voucher.balance 是面额，订阅接口里才有真正的余额
+    orders = {"data": {"limit": 20, "orders": [{"amount": 200, "voucher": {"balance": 200, "month_limit": 0}}]}}
+    subscription = {"subscriptions": [{"balance": 200, "used": 84.97, "current_balance": 115.03, "daily_limit": 0}]}
+    reading = extract_from_payloads([("/api/payment/orders", orders), ("/api/dashboard/subscription-status", subscription)])
+    assert (reading.remaining, reading.used, reading.total) == (pytest.approx(115.03), pytest.approx(84.97), 200)
+
+
+def test_newapi_style_quota_is_converted_to_dollars():
+    # claudeagent 的样子：quota 是剩余额度，quota_per_unit 是每个美元对应的额度数
+    status = {"data": {"quota_per_unit": 500000, "price": 1}}
+    user = {"data": {"id": 2052, "quota": 5091132, "used_quota": 264635471, "request_count": 3467}}
+    reading = extract_from_payloads([("/api/status", status), ("/api/user/self", user)])
+    assert (reading.remaining, reading.used, reading.unit) == (pytest.approx(10.18, abs=0.01), pytest.approx(529.27, abs=0.01), "美元")
 
 
 def test_timestamp_like_number_is_not_a_balance():

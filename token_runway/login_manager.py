@@ -31,19 +31,21 @@ class LoginManager:
         self._lock = threading.Lock()
         self._active: set[str] = set()
         self._cancelled: set[str] = set()
+        self._one_window = threading.Lock()  # 登录窗口共用一个浏览器配置，一次只能开一个
 
     def busy(self, wallet_id: str) -> bool:
         with self._lock:
             return wallet_id in self._active
 
     def start(self, wallet: WalletConfig) -> str:
-        """开始登录。返回空串表示已经开始，否则是没开始的原因。"""
+        """开始登录。返回空串表示已经开始，否则是没开始的原因。
+
+        这个网站存过账号密码就先自动填表；没存过（比如用第三方账号授权登录）就等人在窗口里登录。
+        """
         creds = self._store.credentials(wallet.id)
-        if creds is None:
-            return "请先填写这个网站的账号和密码"
+        if not self._one_window.acquire(blocking=False):  # 登录窗口共用一个浏览器配置，一次只能开一个
+            return "另一个网站正在登录，等那个窗口关掉后再点"
         with self._lock:
-            if wallet.id in self._active:
-                return "这个网站已经在登录中"
             self._active.add(wallet.id)
             self._cancelled.discard(wallet.id)
         threading.Thread(target=self._worker, args=(wallet, creds), name=f"login-{wallet.id}", daemon=True).start()
@@ -54,7 +56,7 @@ class LoginManager:
         with self._lock:
             self._cancelled.add(wallet_id)
 
-    def _worker(self, wallet: WalletConfig, creds: dict[str, str]) -> None:
+    def _worker(self, wallet: WalletConfig, creds: dict[str, str] | None) -> None:
         session = BrowserSession(self._store, self._config.browser_proxy)
         wait_seconds = self._config.verification_wait_minutes * 60
         try:
@@ -67,6 +69,7 @@ class LoginManager:
             result = WebResult(wallet.id, "error", "登录过程出错，详情见日志")
         finally:
             session.close()
+            self._one_window.release()
             with self._lock:
                 self._active.discard(wallet.id)
                 dropped = wallet.id in self._cancelled

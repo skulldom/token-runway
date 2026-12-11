@@ -39,6 +39,7 @@ class ModelRecord:
     removed: list[str] = field(default_factory=list)   # 和上一份相比下架的
     changed_at: str | None = None
     notified: bool = True                              # 最近一次变化是不是已经提示过
+    sources: dict[str, list[str]] = field(default_factory=dict)  # 每种读法上次读到的名单
 
     @property
     def changed(self) -> bool:
@@ -50,7 +51,8 @@ def _iso(now: datetime) -> str:
 
 
 def _copy(record: ModelRecord) -> ModelRecord:
-    return replace(record, names=list(record.names), added=list(record.added), removed=list(record.removed))
+    return replace(record, names=list(record.names), added=list(record.added), removed=list(record.removed),
+                   sources={name: list(names) for name, names in record.sources.items()})
 
 
 class ModelStore:
@@ -102,24 +104,31 @@ class ModelStore:
             if cleared_count is not None and cleared_count != self._cleared.get(key, 0):
                 return self.get(key)
             record = ModelRecord(names=list(names), state=OK, checked_at=_iso(now), attempted_at=_iso(now), source=source)
-            # 第一次读到，或者换了一种读法（接口变成页面文字）：重新建立基线，不和上一份比较。
-            # 两种读法读到的范围可能不一样，直接比较会误报一批下架。
-            if old is None or not old.names or old.source != source:
-                record.baseline = True
+            # 和上一次用同一种读法读到的名单比较。接口和页面文字读到的范围可能不一样，
+            # 跨读法直接比较会把读法的切换误报成一批新增或下架。
+            previous = list(old.sources.get(source) or []) if old is not None else []
+            if not previous and old is not None and old.names and not old.sources and old.source == source:
+                previous = list(old.names)  # 旧版本的记录没有按读法分开保存
+            if previous:
+                record.added, record.removed = model_diff(previous, names)
             else:
-                record.added, record.removed = model_diff(old.names, names)
-                if not record.changed and old.changed and not old.notified:
-                    # 名单没再变：上一次没通知出去的变化继续留着，等通知发出去，不能就这样算完
-                    record.added, record.removed = list(old.added), list(old.removed)
-                    record.changed_at = old.changed_at
-                record.notified = not record.changed  # 有变化时，等提示发出去后再标记
+                record.baseline = True  # 这种读法第一次读到
+            if old is not None and old.changed and not old.notified and not record.changed:
+                # 这次的名单没有新的变化：上一次没通知出去的变化继续留着，等通知发出去
+                record.added, record.removed = list(old.added), list(old.removed)
+                record.changed_at = old.changed_at
+            record.notified = not record.changed  # 有变化时，等提示发出去后再标记
+            record.sources = {name: list(seen) for name, seen in (old.sources if old is not None else {}).items()}
+            record.sources[source] = list(names)
             self._records[key] = record
             self._save()
             return _copy(record)
 
-    def fail(self, key: str, state: str, message: str, now: datetime) -> ModelRecord:
-        """这次没读到名单。上一份名单原样保留，不做比较。"""
+    def fail(self, key: str, state: str, message: str, now: datetime, cleared_count: int | None = None) -> ModelRecord:
+        """这次没读到名单。上一份名单原样保留，不做比较。读取期间记录被清除过的话，这次结果不记。"""
         with self._lock:
+            if cleared_count is not None and cleared_count != self._cleared.get(key, 0):
+                return self.get(key)
             old = self._records.get(key, ModelRecord())
             record = replace(old, state=state, message=message, attempted_at=_iso(now))
             self._records[key] = record

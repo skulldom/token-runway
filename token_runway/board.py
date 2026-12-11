@@ -48,7 +48,7 @@ class BoardService:
         self.snapshots = snapshots
         self.logins = LoginManager(config, store, self._login_progress, self._login_result)
         self.on_change: Callable[[], None] | None = None
-        self._new_reader = reader_factory or (lambda: BatchReader(store, config.browser_proxy))
+        self._new_reader = reader_factory or (lambda: BatchReader(store, config.browser_proxy, config.use_grok_login))
         self._lock = threading.RLock()
         self._state = BoardState(refresh_minutes=config.refresh_minutes)
         self._wake = threading.Event()
@@ -124,10 +124,8 @@ class BoardService:
         self.start_login(wallet_id)
 
     def start_login(self, wallet_id: str) -> None:
-        """弹出浏览器登录这个钱包。"""
+        """弹出浏览器登录这个钱包。有保存的账号密码就自动填表，没有就由人在窗口里登录。"""
         wallet = self._wallet(wallet_id)
-        if self.store.credentials(wallet_id) is None:
-            raise ValueError("请先填写这个网站的账号和密码")
         with self._lock:
             self._paused.discard(wallet_id)
             self._prompted.discard(wallet_id)
@@ -202,6 +200,7 @@ class BoardService:
             self._desk_providers = None
             self._set(desk_configured=True, desk_error="读取用量台时出错，详情见日志", providers=[])
             return
+        providers = [p for p in providers if p.key not in set(self.config.desk_hidden)]  # 配置里关掉的不显示
         self._desk_providers = providers
         cards = self._model_cards()
         self._set(desk_configured=True, desk_error=None, providers=provider_cards(providers, cards))

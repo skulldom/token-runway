@@ -16,7 +16,7 @@ from .web_result import WebResult
 
 STATUS_TEXT = {
     "pending": "等待读取",
-    "need_credentials": "还没有填写这个网站的账号",
+    "need_credentials": "还没有登录这个网站",
     "waiting_login": "正在登录",
     "session_expired": "登录已失效，需要重新登录",
     "need_verification": "登录需要验证码或二次验证",
@@ -56,6 +56,8 @@ def _with_reading(
     if card.weekly:
         runway = estimate_weekly(history, now, reading.used, reading.total, reading.reset_at)
         card.note, card.exhaust_before_reset = runway.note, runway.exhaust_before_reset
+        if reading.reset_at is None and reading.path == "Grok Build":
+            card.note = "来自本机 Grok Build。下次重置的时间要登录网页后才看得到"
         if runway.exhaust_before_reset or (ratio is not None and ratio <= LOW_RATIO):
             card.level = "danger"
         else:

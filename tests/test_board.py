@@ -265,3 +265,16 @@ def test_a_reachable_desk_makes_the_model_query_follow_at_once(tmp_path):
         assert asked == ["补查"]
         service.refresh_once()  # 之后是正常的余额刷新，不需要再提醒
         assert asked == ["补查"]
+
+
+def test_a_desk_provider_can_be_hidden(tmp_path):
+    from fake_desk import FakeDesk
+    from test_usage_desk import REAL_DESK
+    with FakeDesk(REAL_DESK) as desk:
+        store = SecretsStore(tmp_path / "secrets.dpapi")
+        store.set_usage_desk_url(desk.base_url)
+        config = parse_config({"desk_hidden": ["ant"], "wallets": [{"id": "none", "title": "x", "login_url": "https://x.example/"}]})
+        service = BoardService(config, store, SnapshotStore(tmp_path / "snapshots.db"), reader_factory=lambda: FakeReader({}))
+        service.refresh_once()
+        assert [p["name"] for p in service.state()["providers"]] == ["MiniMax Coding Plan", "智谱 GLM Coding Plan", "火山方舟 Coding Plan"]
+        assert service.state()["providers"][0]["windows"][0]["ratio"] == pytest.approx(0.53)

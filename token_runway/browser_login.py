@@ -12,6 +12,7 @@ from playwright.sync_api import BrowserContext, Error as PlaywrightError, Page
 
 from .app_logging import get_logger
 from .browser_pages import auto_fill, looks_logged_out, needs_verification
+from .login_browser import state_for_site
 from .config import WalletConfig
 from .web_result import WebResult
 
@@ -87,12 +88,19 @@ def login_headless(session: "BrowserSession", wallet: WalletConfig, creds: dict[
 
 
 def login_visible(
-    session: "BrowserSession", wallet: WalletConfig, creds: dict[str, str],
+    session: "BrowserSession", wallet: WalletConfig, creds: dict[str, str] | None,
     wait_seconds: float, on_status: StatusCallback,
 ) -> WebResult:
-    """弹出可见浏览器登录。自动填表后还登录不上，就等人完成验证。"""
+    """弹出可见浏览器登录。
+
+    有保存的账号密码时先自动填表。没有时（比如这个网站用 Google 账号授权登录）直接等人在窗口里登录。
+    登录成功后只保存登录状态；没有填过账号密码的网站，程序里不会存它的密码。
+    """
     try:
-        context, page, capture = session.open_page(wallet, visible=True)
+        login = session.login_browser()
+        context, page, capture = login.open(wallet)
+    except RuntimeError as exc:  # 登录窗口打不开的原因已经写成看得懂的说明
+        return WebResult(wallet.id, "error", str(exc))
     except PlaywrightError as exc:
         return WebResult(wallet.id, "error", f"浏览器启动失败（{exc.__class__.__name__}）")
     try:
@@ -101,19 +109,20 @@ def login_visible(
             return WebResult(wallet.id, "error", error)
         page.wait_for_timeout(2000)
         if looks_logged_out(page, wallet.login_url):
-            auto_fill(page, wallet, creds["username"], creds["password"])
-            if _wait_logged_in(context, wallet.login_url, AUTO_LOGIN_WAIT + 2) is None:
-                on_status(wallet.id, "waiting_verification", "请在弹出的浏览器里完成登录或验证，完成后窗口会自动关闭")
-                outcome = _wait_user(context, wallet.login_url, time.monotonic() + wait_seconds)
-                if outcome == "closed":
-                    return WebResult(wallet.id, "login_failed", "登录窗口被关闭，没有完成登录；点「登录」再试一次")
-                if outcome == "timeout":
-                    return WebResult(wallet.id, "login_failed", "验证超时，浏览器已关闭；点「登录」再试一次")
+            if creds:
+                auto_fill(page, wallet, creds["username"], creds["password"])
+                _wait_logged_in(context, wallet.login_url, AUTO_LOGIN_WAIT + 2)  # 自动登录没完成就接着等人
+            on_status(wallet.id, "waiting_verification", "请在弹出的浏览器里登录或完成验证（可以用第三方账号授权），完成后窗口会自动关闭")
+            outcome = _wait_user(context, wallet.login_url, time.monotonic() + wait_seconds)
+            if outcome == "closed":
+                return WebResult(wallet.id, "login_failed", "登录窗口被关闭，没有完成登录；点「登录」再试一次")
+            if outcome == "timeout":
+                return WebResult(wallet.id, "login_failed", "等待登录超时，浏览器已关闭；点「登录」再试一次")
         active = _active_page(context)
         if active is None:
             return WebResult(wallet.id, "login_failed", "登录窗口被关闭，没有完成登录；点「登录」再试一次")
         try:
-            session.store.set_session(wallet.id, context.storage_state())
+            session.store.set_session(wallet.id, state_for_site(context.storage_state(), wallet.login_url))
         except PlaywrightError:
             return WebResult(wallet.id, "login_failed", "没能保存登录态，请重新登录")
         error = session.goto(active, wallet.login_url)
@@ -125,10 +134,7 @@ def login_visible(
         reading = session.extract(wallet, capture, active)
         if reading is None:
             return WebResult(wallet.id, "not_found", "没找到周额度" if wallet.weekly else "页面上没找到剩余额度")
-        session.store.set_session(wallet.id, context.storage_state())
+        session.store.set_session(wallet.id, state_for_site(context.storage_state(), wallet.login_url))
         return WebResult(wallet.id, "ok", reading=reading)
     finally:
-        try:
-            context.close()
-        except PlaywrightError:
-            LOG.info("%s：可见浏览器已关闭", wallet.id)
+        login.close()

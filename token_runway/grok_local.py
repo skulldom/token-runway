@@ -1,0 +1,136 @@
+"""本机 Grok Build（grok 命令行工具，~/.grok）留下的登录信息。只读；凭据只在内存里用，不写日志、不另存。
+
+登录一次之后，Grok Build 每次被使用时都会自动续期（一次有效期约 6 小时），所以正常使用时这里总是有效的。
+看板不自己续期：续期可能换掉续期凭据，写回去的方式和 Grok Build 不一致的话，会影响已有的登录。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from .app_logging import get_logger
+from .timeutil import now_local, parse_datetime
+
+LOG = get_logger("grok")
+
+ISSUER = "https://auth.x.ai"          # 登录信息由 xAI 的账号服务签发
+XAI_API = "https://api.x.ai"          # 模型列表接口的地址
+
+
+def default_auth_file() -> Path:
+    return Path(os.environ.get("USERPROFILE") or Path.home()) / ".grok" / "auth.json"
+
+
+def local_token(auth_file: Path | None = None) -> tuple[str | None, str]:
+    """本机 Grok 的登录凭据。返回（凭据, 说明）。
+
+    凭据为 None 且说明为空：本机没有 Grok 的登录信息，或者不是 xAI 账号登录的。
+    凭据为 None 且说明不为空：有登录信息但已经过期。
+    """
+    path = auth_file or default_auth_file()
+    if not path.exists():
+        return None, ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        LOG.exception("读不了 Grok 的登录信息文件")
+        return None, ""
+    entries = data.values() if isinstance(data, dict) else []
+    entry = next((item for item in entries if isinstance(item, dict) and isinstance(item.get("key"), str)
+                  and str(item.get("oidc_issuer", "")).startswith(ISSUER)), None)
+    if entry is None:
+        return None, ""
+    expires = parse_datetime(entry.get("expires_at"))
+    if expires is not None and expires <= now_local():
+        return None, "有一阵没用 Grok Build 了，它留下的登录信息已过期。下次用 Grok Build 时会自动更新，看板随后会自己读到"
+    return entry["key"], ""
+
+
+# ---- 本周额度：从 Grok Build 的界面上读 ----
+
+WEEKLY_RE = re.compile(r"Weekly limit left:\s*([\d.]+)\s*%", re.IGNORECASE)
+CLI_WAIT_SECONDS = 14  # 启动 Grok Build 到状态行出现大约要这么久
+
+
+def default_cli() -> Path:
+    return Path(os.environ.get("USERPROFILE") or Path.home()) / ".grok" / "bin" / "grok.exe"
+
+
+def clean_screen(raw: str) -> str:
+    """把终端收到的内容去掉控制序列，变成能读的文字。"""
+    text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "\n", raw)
+    text = re.sub(r"\x1b\][^\x07]*\x07|\x1b[()][A-Za-z0-9]|\x1b[=>]", "", text)
+    return text
+
+
+def parse_weekly_left(raw: str) -> float | None:
+    """从终端收到的内容里找「Weekly limit left: 8%」，返回 8。找不到返回 None。"""
+    found = WEEKLY_RE.findall(clean_screen(raw))
+    return float(found[-1]) if found else None
+
+
+def read_weekly_left_from_cli(exe: Path | None = None, workdir: Path | None = None,
+                              wait_seconds: float = CLI_WAIT_SECONDS) -> float | None:
+    """在后台的一个隐藏终端里启动一次 Grok Build，读它界面上的「本周额度还剩多少」，然后退出。
+
+    用的是 Grok Build 自己的登录，不需要网页登录。它只在后台开一个终端，不会在屏幕上显示出来。
+    """
+    try:
+        from winpty import PtyProcess
+    except ImportError:
+        LOG.info("没有安装 pywinpty，读不了 Grok Build 的界面")
+        return None
+    program = exe or default_cli()
+    if not program.exists():
+        LOG.info("本机没有 Grok Build（%s）", program)
+        return None
+    folder = workdir or cli_workdir()
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        process = PtyProcess.spawn(str(program), cwd=str(folder), dimensions=(45, 160),
+                                   env={**os.environ, "TERM": "xterm-256color"})
+    except Exception:
+        LOG.exception("启动 Grok Build 失败")
+        return None
+    raw: list[str] = []
+    stop = threading.Event()
+
+    def reader() -> None:  # 终端输出随时会来，另开一个线程不停地收
+        while not stop.is_set():
+            try:
+                raw.append(process.read(65536))
+            except EOFError:
+                return
+            except Exception:
+                time.sleep(0.2)
+
+    threading.Thread(target=reader, daemon=True).start()
+    try:
+        time.sleep(3)
+        try:  # 第一次在这个目录里启动时，Grok Build 会问「信任这个目录吗」：回车选中「Yes, proceed」。
+            # 这个目录是看板自己的空目录；信任的回答记在 Grok Build 的配置里，以后不再问。
+            process.write("\r")
+        except Exception:
+            LOG.debug("回答 Grok Build 的信任提问时出错", exc_info=True)
+        time.sleep(wait_seconds)
+        return parse_weekly_left("".join(raw))
+    finally:
+        stop.set()
+        try:  # 让 Grok Build 自己退出；退不掉再结束它的进程
+            process.write("\r/exit\r")
+            time.sleep(1.5)
+        except Exception:
+            LOG.debug("通知 Grok Build 退出时出错", exc_info=True)
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, check=False)
+
+
+def cli_workdir() -> Path:
+    from . import paths
+
+    return paths.user_data_dir() / "grok-cli"

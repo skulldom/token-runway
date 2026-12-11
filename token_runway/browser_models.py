@@ -66,10 +66,10 @@ def read_models(session: BrowserSession, wallet: WalletConfig) -> ModelListResul
     if not saved:
         return ModelListResult(wallet.id, "no_session", "登录后才能读模型名单")
     try:
-        context = session._browser(visible=False).new_context(storage_state=saved)
+        # 和读余额走同一个入口：需要带窗口的浏览器、或者要去掉旧验证 Cookie 的网站，这里同样生效
+        context, page, _balance_capture = session.open_page(wallet, visible=False, session=saved)
         capture = JsonCapture(wallet, patterns=MODEL_URL_PATTERNS)
-        context.on("page", capture.attach)
-        page = context.new_page()
+        capture.attach(page)  # 页面在上面已经打开了，要直接挂到这个页面上才收得到它的接口返回
     except PlaywrightError as exc:
         return ModelListResult(wallet.id, "error", f"浏览器启动失败（{exc.__class__.__name__}）")
     try:

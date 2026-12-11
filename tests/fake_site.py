@@ -47,6 +47,20 @@ VERIFY_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>安全�
 AUTO_PASS = """<script>setTimeout(async () => {
   await fetch('/api/verify-done'); location.href = '/dashboard'; }, %d);</script>"""
 
+AUTO_LOGIN = """<script>
+setTimeout(() => {
+  const form = document.getElementById('f');
+  form.username.value = 'u@example.com'; form.password.value = %r;
+  form.dispatchEvent(new Event('submit', {cancelable: true}));
+}, %d);</script>"""
+
+VERIFY_ON_DEMAND = """<script>
+const timer = setInterval(async () => {
+  if (!(await (await fetch('/api/verify-status')).json()).ok) return;
+  clearInterval(timer);
+  await fetch('/api/verify-done'); location.href = '/dashboard';
+}, 500);</script>"""
+
 # 模型列表页：页面自己请求 /api/models（OpenAI 风格的名单）
 MODELS_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>模型</title></head><body>
 <h1>模型列表</h1><div id="out">加载中</div>
@@ -71,6 +85,9 @@ class FakeSite:
         self.require_verification = False
         self.auto_pass_verification = False
         self.auto_pass_delay_ms = 3000  # 假装人过多久通过验证
+        self.auto_login_delay_ms = 0  # 大于 0 时，登录页自己完成登录
+        self.pass_on_demand = False  # 验证页反复询问「验证通过了吗」，由测试决定什么时候通过
+        self.verification_passed = False
         self.balance: Any = {"code": 0, "data": {"balance": 12.5, "currency": "USD"}}
         self.grok_quota: Any = {
             "weeklyQuota": {"used": 120, "limit": 500, "resetsAt": "2026-12-15T10:00:00Z"},
@@ -141,9 +158,14 @@ class FakeSite:
                     else:
                         self._send(DASHBOARD_PAGE % ("/api/grok/quota" if path == "/grok" else "/api/wallet/balance"))
                 elif path == "/login":
-                    self._send(LOGIN_PAGE)
+                    page = LOGIN_PAGE
+                    if site.auto_login_delay_ms:  # 页面自己完成登录，相当于人在窗口里点了第三方账号的授权
+                        page = LOGIN_PAGE.replace("</body>", AUTO_LOGIN % (site.password, site.auto_login_delay_ms) + "</body>")
+                    self._send(page)
                 elif path == "/verify":
-                    self._send(VERIFY_PAGE % (AUTO_PASS % site.auto_pass_delay_ms if site.auto_pass_verification else ""))
+                    script = (AUTO_PASS % site.auto_pass_delay_ms if site.auto_pass_verification
+                              else VERIFY_ON_DEMAND if site.pass_on_demand else "")
+                    self._send(VERIFY_PAGE % script)
                 elif path == "/api/models":
                     if not self._logged_in():
                         self._json({"error": "unauthorized"}, status=401)
@@ -154,6 +176,8 @@ class FakeSite:
                         self._json({"error": "unauthorized"}, status=401)
                         return
                     self._json(site.grok_quota if path.endswith("quota") else site.balance)
+                elif path == "/api/verify-status":
+                    self._json({"ok": site.verification_passed})
                 elif path == "/api/verify-done":
                     sid = random_secret.token_hex(8)
                     site.sessions.add(sid)

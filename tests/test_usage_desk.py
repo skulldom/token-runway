@@ -103,3 +103,37 @@ def test_fetch_error_message_does_not_leak_address():
     with pytest.raises(UsageDeskError) as caught:
         fetch_snapshots("http://127.0.0.1:1", timeout=2.0)
     assert "127.0.0.1" not in str(caught.value)
+
+
+# 本机用量台实际的返回格式：每家一条，数据包在 data 里，窗口带剩余百分比和重置倒计时（秒）
+REAL_DESK = {
+    "minimax-codingplan": {"provider_id": "minimax-codingplan", "provider_type": "minimax",
+                           "display_name": "MiniMax Coding Plan", "ok": True, "error": None,
+                           "data": {"windows": [
+                               {"name": "5h", "used": 3, "total": 3, "remaining_pct": 53, "reset_in_sec": 790, "status": 1},
+                               {"name": "weekly", "used": 0, "total": 0, "remaining_pct": 96, "reset_in_sec": 205990}]}},
+    "glm-pro": {"provider_id": "glm-pro", "provider_type": "glm", "display_name": "智谱 GLM Coding Plan",
+                "ok": True, "error": None,
+                "data": {"windows": [{"name": "5h", "used": 90, "total": 100, "remaining_pct": 10, "reset_in_sec": 8039}]}},
+    "volcengine-coding-plan": {"provider_id": "volcengine-coding-plan", "ok": True, "error": None, "data": {"windows": []}},
+    "antdigital-coding-plan": {"provider_id": "antdigital-coding-plan", "ok": False, "data": None,
+                               "error": "蚂蚁数科 HTTP 404: APIKeyNotFound"},
+}
+
+
+def test_real_desk_format_is_understood():
+    providers = parse_snapshots(REAL_DESK, NOW)
+    assert [p.name for p in providers] == ["MiniMax Coding Plan", "智谱 GLM Coding Plan", "火山方舟 Coding Plan", "蚂蚁数科 Coding Plan"]
+    five_hours, week = providers[0].windows
+    assert (five_hours.label, five_hours.remaining_ratio) == ("5h", 0.53)
+    assert five_hours.reset_at == NOW + timedelta(seconds=790)
+    assert (five_hours.used, five_hours.total) == (None, None)  # 3 / 3 是请求次数，和「剩 53%」对不上，不显示
+    assert (week.label, week.remaining_ratio) == ("weekly", 0.96)
+    glm = providers[1].windows[0]
+    assert (glm.used, glm.total, glm.remaining_ratio) == (90, 100, 0.10)  # 对得上的照常显示
+
+
+def test_desk_that_reports_network_errors_keeps_each_cards_reason():
+    payload = {key: {**value, "ok": False, "data": None, "error": "网络错误:"} for key, value in REAL_DESK.items()}
+    providers = parse_snapshots(payload, NOW)
+    assert all(not p.ok and p.error == "网络错误:" for p in providers)

@@ -45,7 +45,7 @@ def make(tmp_path, result: ModelListResult | None = None, desk_result=None, desk
     models = ModelStore(tmp_path / "models.json")
     reader = FakeReader(result or ModelListResult("b-ai", "not_found", "这次没读到模型"))
     toasts: list[tuple[str, str]] = []
-    config = parse_config({"wallets": [WALLET]})
+    config = parse_config({"use_ccswitch": False, "use_grok_login": False, "wallets": [WALLET]})
 
     def read_desk():
         if desk_error is not None:
@@ -172,7 +172,7 @@ def test_notification_that_cannot_be_sent_is_tried_again_later(tmp_path):
     models.succeed("web:b-ai", ["glm-4.6"], "接口", now_local())
     models.succeed("web:b-ai", ["glm-4.6", "glm-5"], "接口", now_local() + DAY)
     toasts: list[tuple[str, str]] = []
-    config = parse_config({"wallets": [WALLET]})
+    config = parse_config({"use_ccswitch": False, "use_grok_login": False, "wallets": [WALLET]})
     reader = FakeReader(ModelListResult("b-ai", "ok", models=["glm-4.6", "glm-5"], source="接口"))
     broken = ModelWatcher(config, models, lambda: reader, desk, lambda title, text: False, lambda: None)
     broken.refresh_once()
@@ -229,7 +229,7 @@ def test_a_login_during_a_query_round_is_not_lost(tmp_path):
 
 def test_clearing_the_account_during_a_model_read_keeps_the_list_cleared(tmp_path):
     models = ModelStore(tmp_path / "models.json")
-    config = parse_config({"wallets": [WALLET]})
+    config = parse_config({"use_ccswitch": False, "use_grok_login": False, "wallets": [WALLET]})
 
     class SlowReader:
         def read_models(self, wallet):
@@ -249,7 +249,7 @@ def test_a_notification_that_cannot_be_sent_is_still_sent_the_next_day(tmp_path,
     monkeypatch.setattr("token_runway.model_watch.now_local", lambda: clock["now"])
     models = ModelStore(tmp_path / "models.json")
     models.succeed("web:b-ai", ["glm-4.6"], "接口", clock["now"])
-    config = parse_config({"wallets": [WALLET]})
+    config = parse_config({"use_ccswitch": False, "use_grok_login": False, "wallets": [WALLET]})
     changed = ModelListResult("b-ai", "ok", models=["glm-4.6", "glm-5"], source="接口")
     toasts: list[str] = []
     broken = ModelWatcher(config, models, lambda: FakeReader(changed), desk, lambda t, x: False, lambda: None)
@@ -269,7 +269,7 @@ def test_desk_cards_are_checked_again_as_soon_as_the_desk_is_reachable(tmp_path,
     models = ModelStore(tmp_path / "models.json")
     for provider, _name, _words in KNOWN_PROVIDERS:  # 四家上次都没读到，而且刚查过
         models.fail(f"desk:{provider}", "failed", "这次没读到用量台", clock["now"])
-    config = parse_config({"wallets": [WALLET]})
+    config = parse_config({"use_ccswitch": False, "use_grok_login": False, "wallets": [WALLET]})
     reader = FakeReader(ModelListResult("b-ai", "no_session"))
     reachable = lambda: [UsageProvider("minimax", "MiniMax Coding Plan", models=["abab-6.5"])]
     watcher = ModelWatcher(config, models, lambda: reader, reachable, lambda t, x: True, lambda: None)
@@ -278,3 +278,20 @@ def test_desk_cards_are_checked_again_as_soon_as_the_desk_is_reachable(tmp_path,
     watcher.check_desk_soon()  # 余额那边刚读到用量台
     watcher.refresh_once()
     assert models.get("desk:minimax").names == ["abab-6.5"]  # 不用等 30 分钟
+
+
+def test_only_the_desk_providers_that_are_due_are_checked(tmp_path, monkeypatch):
+    clock = {"now": now_local()}
+    monkeypatch.setattr("token_runway.model_watch.now_local", lambda: clock["now"])
+    models = ModelStore(tmp_path / "models.json")
+    for provider, _name, _words in KNOWN_PROVIDERS:  # 四家半小时前都没读到用量台
+        models.fail(f"desk:{provider}", "failed", "这次没读到用量台", clock["now"])
+    for provider, _name, _words in KNOWN_PROVIDERS[:3]:  # 其中三家十分钟前刚查到
+        models.succeed(f"desk:{provider}", ["m-1"], "用量台快照", clock["now"] + timedelta(minutes=20))
+    clock["now"] += timedelta(minutes=40)
+    provider = UsageProvider(KNOWN_PROVIDERS[3][0], "第四家", ok=False, error="密钥无效")
+    ModelWatcher(parse_config({"use_ccswitch": False, "use_grok_login": False, "wallets": [WALLET]}), models, lambda: FakeReader(ModelListResult("b-ai", "no_session")),
+                 lambda: [provider], lambda t, x: True, lambda: None).refresh_once()
+    for index in range(3):
+        assert models.get(f"desk:{KNOWN_PROVIDERS[index][0]}").attempted_at.startswith(  # 没到期的三家没有被重查
+            (clock["now"] - timedelta(minutes=20)).isoformat(timespec="seconds")[:16])
