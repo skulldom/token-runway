@@ -10,13 +10,14 @@ import re
 
 # 剩余：直接是余额/剩余/可用
 REMAIN_WORDS = ("balance", "remain", "remaining", "available", "left", "credit", "wallet", "points", "point",
-                "余额", "剩余", "可用", "积分", "额度")
+                "余额", "剩余", "可用", "积分", "额度", "balancevalue", "leftvalue", "remainvalue")
 # 已用
 USED_WORDS = ("used", "usage", "consumed", "consumption", "spent", "已用", "使用")
 # 明确写着「当前 / 剩余 / 可用」的余额字段，比只写 balance 的更可信
 SPECIFIC_REMAIN_WORDS = ("current", "remaining", "remain", "available", "left", "当前", "剩余", "可用")
 # 总量
-TOTAL_WORDS = ("total", "limit", "cap", "quota", "max", "总量", "总额", "上限", "配额")
+TOTAL_WORDS = ("total", "limit", "cap", "quota", "max", "总量", "总额", "上限", "配额",
+              "balanceinit", "init", "initial")
 # 到期
 EXPIRE_WORDS = ("expire", "expires", "expiry", "expiration", "endtime", "validuntil", "due",
                 "到期", "有效期", "结束时间")

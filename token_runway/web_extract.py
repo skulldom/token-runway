@@ -135,7 +135,8 @@ def extract_from_payloads(
 ) -> Reading | None:
     """从页面请求到的多份 JSON 里找余额（url, 内容）。"""
     readings = [r for _url, payload in payloads if (r := extract_from_json(payload, weekly, now)) is not None]
-    special = [reading for reading in (extract_newapi(payloads), extract_credit_plan(payloads, now)) if reading is not None]
+    special = [reading for reading in (extract_newapi(payloads), extract_credit_plan(payloads, now),
+                                       extract_resource_quota(payloads)) if reading is not None]
     return _pick(readings + special)
 
 
@@ -155,6 +156,40 @@ def _number_named(node: object, name: str) -> float | None:
             if found is not None:
                 return found
     return None
+
+
+def extract_resource_quota(payloads: list[tuple[str, object]]) -> "Reading | None":
+    """资源列表式的站点（天翼云）：一个列表里每一项是一种资源的剩余和总量，带单位。
+
+    同一项里既有免费档又有已购档时取已购档：免费额度很小，很快用完，不能代表实际还能用多少。
+    """
+    best: Reading | None = None
+    for _url, payload in payloads:
+        for item in _quota_items(payload):
+            remaining, total = as_amount(item.get("balanceValue")), as_amount(item.get("balanceInit"))
+            if remaining is None or total is None or total <= 0:
+                continue
+            reading = Reading(remaining=remaining, used=total - remaining, total=total,
+                              unit=normalize_unit(item.get("unitName")), score=7, path=".balanceValue")
+            if item.get("isFree") is False:
+                return reading  # 已购档：直接采用
+            best = best or reading  # 免费档先记着，有已购档时会被替换
+    return best
+
+
+def _quota_items(node: object) -> list[dict]:
+    """数据里所有同时带 balanceValue 和 balanceInit 的对象。"""
+    if isinstance(node, dict):
+        if "balanceValue" in node and "balanceInit" in node:
+            return [node]
+        found: list[dict] = []
+        for value in node.values():
+            found += _quota_items(value)
+        return found
+    if isinstance(node, list):
+        found = [item for value in node for item in _quota_items(value)]
+        return found
+    return []
 
 
 def extract_credit_plan(payloads: list[tuple[str, object]], now: datetime | None = None) -> "Reading | None":

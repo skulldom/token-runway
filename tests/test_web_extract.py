@@ -159,3 +159,18 @@ def test_monthly_plan_site_shows_the_plan_in_use_not_the_total():
     assert (reading.remaining, reading.used, reading.total) == (pytest.approx(91188.8), pytest.approx(108811.2), 200000)
     assert reading.remaining / reading.total == pytest.approx(0.456, abs=0.002)
     assert reading.expires_at == NOW + timedelta(days=19)
+
+
+def test_resource_list_site_shows_the_purchased_quota_not_the_free_one():
+    # 天翼云：一种资源同时有免费档和已购档，单位是百万 Tokens；取已购的那一档
+    payload = {"code": 200, "data": {"list": [
+        {"prodName": "Xing4.1-Preview", "balanceInit": 100.0, "balanceValue": 0.0, "unitName": "百万Tokens", "isFree": True},
+        {"prodName": "Xing4.1-Preview", "balanceInit": 1000.0, "balanceValue": 928.0, "unitName": "百万Tokens", "isFree": False}]}}
+    reading = extract_from_payloads([("/console/productResource/list", payload)], now=NOW)
+    assert (reading.remaining, reading.used, reading.total) == (928, 72, 1000)
+    assert reading.unit == "百万 Tokens"
+
+
+def test_resource_list_with_only_a_free_quota_still_shows_it():
+    payload = {"data": {"list": [{"balanceInit": 100.0, "balanceValue": 30.0, "unitName": "百万Tokens", "isFree": True}]}}
+    assert extract_from_payloads([("/x", payload)], now=NOW).remaining == 30
