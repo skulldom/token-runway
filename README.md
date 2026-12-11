@@ -93,12 +93,92 @@ python -m token_runway
 | `verification_wait_minutes` | 登录窗口里等人完成登录或验证的时间，默认 30 分钟 |
 | `browser_proxy` | 浏览器访问网站要走的代理。系统代理已经开启时不用填 |
 | `desk_hidden` | 用量台里不显示的那几家 |
+| `hide_wallets` | 不看中转站时，把「网页账号」这一块收起来。在界面上勾「隐藏中转站」会自动设置它 |
 | `use_ccswitch`、`use_grok_login` | 是否用本机 CC Switch 和 Grok Build 的登录信息查模型名单 |
 | `ccswitch_db` | CC Switch 数据库的位置，留空用默认位置 |
 | `wallets` 里每个网站的 `needs_window` | 这个网站会拦后台浏览器时打开。改用放在屏幕外的带窗口浏览器读取，任务栏上会短暂多出一个浏览器图标 |
 | `wallets` 里每个网站的 `drop_verification_cookies` | 每次读取时不带旧的人机验证结果。保存下来的验证结果和当时的浏览器绑定，带着它反而通不过 |
 
 每个网站还可以设置 `api_host`（在 CC Switch 里按这个域名找密钥）、`login_url`（登录后打开的页面）、`models_url`，以及余额的精确位置 `json_paths`、`dom_selectors`。写法见 `config.example.json`。
+
+## 新增一个中转站
+
+每个人的网站都记录在各自本机的 `%USERPROFILE%\.token-runway\config.json` 里，所以同事用别的中转站时不需要改代码。
+
+### 只是在看板自带的网站上换账号
+
+不用改配置。在看板里登录自己的账号即可。
+
+### 用看板自带的网站里没有的中转站
+
+在配置的 `wallets` 里加一条，然后重启看板：
+
+```json
+{
+  "id": "my-relay",
+  "title": "我的中转站",
+  "kind": "web",
+  "login_url": "https://example.com/console"
+}
+```
+
+- `id` 是自己起的英文编号，不能和已有的重复。
+- `title` 是卡片上显示的名字。
+- `login_url` 是**显示余额的那个页面**的地址。登录窗口会打开它，之后每次读取也打开它。填首页通常读不到，要填余额所在的页面，比如用量页或订阅页。
+- `window` 写成 `"weekly"` 表示这个网站看的是本周额度（和 Grok 一样），不写就是看余额。
+
+加上之后在看板里点这张卡片的「填写账号」或「用浏览器登录」登录一次。
+
+### 读不到余额时
+
+卡片会显示「没读到剩余额度」。看板读取余额的顺序是：
+
+1. 页面自己请求的接口返回。程序会自动在返回的数据里找叫 `balance`、`remaining`、`current_balance` 这类的数字字段。
+2. 页面上「余额 12.5」「剩余额度 $10.18」这类文字。
+
+两步都没找到时，用下面三项告诉程序余额的确切位置。写法参考 `config.example.json`。
+
+| 设置项 | 写什么 |
+|---|---|
+| `json_paths` | 接口返回里余额的位置。例如 `"remaining": "data.balance"` 表示返回数据里 `data` 下面的 `balance` 字段。还可以写 `used`、`total`、`unit`、`expires_at` |
+| `dom_selectors` | 页面上显示余额的元素。例如 `"remaining": ".balance-value"` |
+| `xhr_url_patterns` | 余额接口的地址里包含的关键词。程序默认只监听地址里带 `balance`、`user`、`status` 等词的接口，接口地址比较特殊时在这里补上 |
+
+有的网站会把登录状态保存在浏览器的本地存储里，而不只是 Cookie。这类网站登录成功后，看板可能仍然读不到，需要单独适配。
+
+### 模型名单
+
+模型名单默认不靠网页。看板用本机 CC Switch 里这一家的接口密钥，向网站查询当前提供的全部模型。前提是 CC Switch 里有这一家的配置。
+
+要启用时，在这个网站的配置里加 `api_host`，写这一家**接口地址的域名**（不是网页地址）中的一部分。例如接口地址是 `https://api.example.com`，就写 `"api_host": "api.example.com"`。看板会到 CC Switch 里找接口域名包含这段文字的配置，用它的密钥查询 `/v1/models`。
+
+想改用网页读取时，用 `models_url` 指定放模型名单的页面，用 `models_json_path` 或 `models_selector` 指定名单在返回数据或页面上的位置。
+
+### 登录或读取被人机验证拦住时
+
+卡片显示「登录没成功」，或者读不到余额，而网页上一切正常，多半是网站拦住了自动化浏览器。在这个网站的配置里试着加上：
+
+```json
+"needs_window": true,
+"drop_verification_cookies": true
+```
+
+- `needs_window`：改用带窗口的浏览器读取。窗口放在屏幕外面，不会弹到眼前，任务栏上会短暂多出一个浏览器图标。
+- `drop_verification_cookies`：每次读取时不带旧的人机验证结果。
+
+这两个开关对 sssaicode 有效。b.ai 的拦截更严格，目前没有找到能在后台自动读取的办法。
+
+### 余额的单位是积分时
+
+用 `points_per_usd` 写明多少积分等于 1 美元，卡片会在积分后面显示换算结果。例如 1 美元 = 100 万积分就写 `"points_per_usd": 1000000`。不写则只显示积分。
+
+### 请 AI 帮忙适配时的建议
+
+把下面三样信息告诉 AI，它能更快找到余额的位置：
+
+1. 余额在哪个页面（地址）。
+2. 页面上余额那一行或那一块的文字，例如「积分余额 95,186,365」。
+3. 这个页面请求的接口返回里和余额有关的部分。在浏览器里按 F12 打开「网络」面板，刷新余额页面就能看到。**记得把密钥、Cookie 之类的内容删掉再发出去。**
 
 ## 数据放在哪里
 
