@@ -5,12 +5,45 @@
   "browser_proxy": "",
   "desk_hidden": [],
   "wallets": [
-    { "id": "b-ai", "title": "b.ai", "kind": "web", "login_url": "https://chat.b.ai/" },
-    { "id": "sssaicode", "title": "sssaicode", "kind": "web", "login_url": "https://www.sssaicode.com/subscription",
-      "needs_window": true, "drop_verification_cookies": true },
-    { "id": "claudeagent", "title": "claudeagent", "kind": "web", "login_url": "https://claudeagent.com.cn/dashboard/overview" },
-    { "id": "ant-token-plan", "title": "蚂蚁 Token Plan", "kind": "web", "login_url": "https://maas.antdigital.com/console/token-plan-agent" },
-    { "id": "teleai", "title": "天翼云", "kind": "web", "login_url": "https://console.teleai.com.cn/model-service-web/system-management/activation-management" },
-    { "id": "grok", "title": "Grok", "kind": "web", "login_url": "https://grok.com/dashboard", "window": "weekly" }
+    {
+      "id": "b-ai",
+      "title": "b.ai",
+      "kind": "web",
+      "login_url": "https://chat.b.ai/usage",
+      "points_per_usd": 1000000
+    },
+    {
+      "id": "sssaicode",
+      "title": "sssaicode",
+      "kind": "web",
+      "login_url": "https://www.sssaicode.com/subscription",
+      "needs_window": true,
+      "drop_verification_cookies": true
+    },
+    {
+      "id": "claudeagent",
+      "title": "claudeagent",
+      "kind": "web",
+      "login_url": "https://claudeagent.com.cn/dashboard/overview"
+    },
+    {
+      "id": "ant-token-plan",
+      "title": "蚂蚁 Token Plan",
+      "kind": "web",
+      "login_url": "https://maas.antdigital.com/console/token-plan-agent"
+    },
+    {
+      "id": "teleai",
+      "title": "天翼云",
+      "kind": "web",
+      "login_url": "https://console.teleai.com.cn/model-service-web/system-management/activation-management"
+    },
+    {
+      "id": "grok",
+      "title": "Grok",
+      "kind": "web",
+      "login_url": "https://grok.com/dashboard",
+      "window": "weekly"
+    }
   ]
 }

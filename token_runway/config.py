@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,7 @@ class WalletConfig:
     # 模型名单也可以用接口密钥向网站查询（比从页面上读可靠）。api_host 是这家接口地址的域名的一部分，
     # 程序据此到本机 CC Switch 的配置里找到对应的密钥。留空表示不用这种方式。
     api_host: str = ""
+    points_per_usd: float = 0.0  # 多少积分等于 1 美元（比如 b.ai 是 1000000）；0 表示不换算
 
     @property
     def weekly(self) -> bool:
@@ -72,6 +74,7 @@ class AppConfig:
     verification_wait_minutes: int = 30
     browser_proxy: str = ""  # 浏览器访问网页账号要走的代理，比如 http://127.0.0.1:7897；不用代理就留空
     desk_hidden: list[str] = field(default_factory=list)  # 用量台里不显示的那几家，比如 ["ant"]
+    hide_wallets: bool = False  # 不看中转站时，把「网页账号」这一块收起来
     use_ccswitch: bool = True   # 模型名单：用本机 CC Switch 里各家的接口密钥向网站查询
     ccswitch_db: str = ""       # CC Switch 数据库的位置；留空用默认位置
     use_grok_login: bool = True  # Grok 的模型名单：用本机 Grok 命令行工具留下的登录信息查询
@@ -107,6 +110,7 @@ def _wallet_from(raw: dict[str, Any]) -> WalletConfig:
         needs_window=bool(raw.get("needs_window", False)),
         drop_verification_cookies=bool(raw.get("drop_verification_cookies", False)),
         api_host=str(raw.get("api_host") or DEFAULT_API_HOSTS.get(str(raw["id"]), "")),
+        points_per_usd=float(raw.get("points_per_usd") or 0),
     )
 
 
@@ -121,6 +125,7 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
         verification_wait_minutes=max(1, int(raw.get("verification_wait_minutes") or 30)),
         browser_proxy=str(raw.get("browser_proxy") or "").strip(),
         desk_hidden=[str(name) for name in raw.get("desk_hidden", [])] if isinstance(raw.get("desk_hidden"), list) else [],
+        hide_wallets=bool(raw.get("hide_wallets", False)),
         use_ccswitch=bool(raw.get("use_ccswitch", True)),
         ccswitch_db=str(raw.get("ccswitch_db") or ""),
         use_grok_login=bool(raw.get("use_grok_login", True)),
@@ -130,6 +135,22 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
 
 def _example_path() -> Path:
     return Path(__file__).resolve().parent.parent / "config.example.json"
+
+
+def save_setting(key: str, value: object, path: Path | None = None) -> None:
+    """改本机配置里的一项，其它设置原样保留。"""
+    target = path or paths.config_file()
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
+    except (OSError, ValueError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    raw[key] = value
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".tmp")
+    temp.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, target)
 
 
 def load_config(path: Path | None = None) -> AppConfig:

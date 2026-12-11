@@ -67,6 +67,7 @@ class WalletCard:
     has_credentials: bool = False
     has_session: bool = False
     models: ModelCard | None = None
+    points_per_usd: float = 0.0  # 多少积分等于 1 美元；0 表示不换算
 
 
 @dataclass
@@ -77,6 +78,7 @@ class BoardState:
     refresh_minutes: int = 15
     desk_configured: bool = False
     desk_error: str | None = None
+    hide_wallets: bool = False  # 「网页账号」这一块是否收起来
     providers: list[ProviderCard] = field(default_factory=list)
     wallets: list[WalletCard] = field(default_factory=list)
 

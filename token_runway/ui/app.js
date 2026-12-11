@@ -64,7 +64,17 @@
       : [{ key: '__desk_empty', message: state.desk_error || (state.refreshing ? '正在读取用量台…' : '用量台没有返回数据') }];
     draw(document.getElementById('desk'), deskItems,
       (item) => (item.windows ? tr.providerCard(item) : tr.deskPlaceholder(item.message)));
-    draw(document.getElementById('wallets'), state.wallets, tr.walletCard, (key) => openForms.has(key));
+    const walletSection = document.getElementById('wallet-title').closest('section');
+    const toggle = document.getElementById('hide-wallets');
+    walletSection.classList.toggle('collapsed', Boolean(state.hide_wallets));
+    toggle.checked = Boolean(state.hide_wallets);
+    const grid = document.getElementById('wallets');
+    if (state.hide_wallets) {  // 收起来：把卡片从页面上拿掉，并忘掉它们的记录，展开时会重新画
+      grid.innerHTML = '';
+      state.wallets.forEach((card) => rendered.delete(card.id));
+    } else {
+      draw(grid, state.wallets, tr.walletCard, (key) => openForms.has(key));
+    }
     updateCountdowns();
   }
   tr.update = update;
@@ -77,6 +87,12 @@
     const input = document.querySelector(`[data-key="${CSS.escape(key)}"] input[name="username"]`);
     if (input) input.focus();
   }
+
+  document.getElementById('hide-wallets').addEventListener('change', async (event) => {
+    // 隐藏中转站：只收起这一块，后台照常读取，数据都留着；取消勾选就展开
+    const result = await call('set_hide_wallets', event.target.checked);
+    if (!result.ok) showError('__desk_empty', result.error);
+  });
 
   document.addEventListener('click', (event) => {
     const button = event.target.closest('[data-action]');

@@ -81,9 +81,11 @@ def _find(pattern: re.Pattern[str], chunks: list[str]) -> list[tuple[float, str 
         )
         if number is None:  # 标签和数字之间隔着别的字：这时一定带货币符号
             symbol, number, unit = symbol2, number2, unit2
+        before = chunk[max(0, matched.start("label") - 2):matched.start("label")]
         found.append((
             float(number.replace(",", "")),
-            normalize_unit(unit) or _SYMBOL_UNITS.get(symbol) or _LABEL_UNITS.get(label.lower()),
+            normalize_unit(unit) or _SYMBOL_UNITS.get(symbol) or _LABEL_UNITS.get(label.lower())
+            or ("积分" if before == "积分" else None),  # 「积分余额」：标签是余额，单位在前面
         ))
     return found
 

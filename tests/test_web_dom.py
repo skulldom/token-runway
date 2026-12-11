@@ -70,3 +70,8 @@ def test_label_and_amount_in_neighbouring_blocks():
 def test_usage_and_total_are_not_taken_as_the_balance():
     reading = extract_from_text(["余额 $115.03 已使用 $84.97 / $200.00 42%"], now=NOW)
     assert (reading.remaining, reading.used, reading.total) == (115.03, 84.97, 200)
+
+
+def test_points_balance_gets_its_unit_from_the_words_before_the_label():
+    reading = extract_from_text(["积分余额 95,186,365", "本月消费 0"], now=NOW)
+    assert (reading.remaining, reading.unit) == (95186365, "积分")

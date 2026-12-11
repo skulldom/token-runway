@@ -211,3 +211,27 @@ def test_desk_that_stopped_giving_models_says_so_even_if_it_gave_them_before(pag
     info = model_info(state="not_provided", message="用量台没给模型")
     show(page, state(providers=[provider(models=info)]))
     assert "用量台没给模型，先显示上次的名单" in page.locator("#desk .models summary").inner_text()
+
+
+def test_relay_cards_can_be_hidden(page):
+    show(page, state())
+    assert page.locator("#wallets .card").count() == 1
+    assert page.locator("#hide-wallets").is_checked() is False
+    show(page, state(wallets=[wallet()], hide_wallets=True))  # 收起来：卡片不显示，开关是勾上的
+    assert page.locator("#wallets").inner_text() == ""
+    assert page.locator("#wallets .card").count() == 0
+    assert page.locator("#hide-wallets").is_checked()
+    show(page, state(wallets=[wallet()], hide_wallets=False))  # 取消隐藏后卡片回来
+    assert page.locator("#wallets .card").count() == 1
+
+
+def test_points_are_shown_with_a_dollar_equivalent(page):
+    info = dict(wallet(), remaining=95186365, unit="积分", points_per_usd=1000000)
+    show(page, state(wallets=[info]))
+    assert "约 95.19 美元" in page.locator("#wallets .card").inner_text()
+
+
+def test_login_state_can_be_cleared_even_without_a_stored_password(page):
+    card = dict(wallet(), status="not_found", has_credentials=False, has_session=True)
+    show(page, state(wallets=[card]))
+    assert page.locator('#wallets [data-action="forget"]').inner_text() == "清除登录状态"

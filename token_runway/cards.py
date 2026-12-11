@@ -87,6 +87,7 @@ def card_from_result(
         id=wallet.id, title=wallet.title, status=result.status, weekly=wallet.weekly,
         message=result.message or STATUS_TEXT.get(result.status, ""),
         has_credentials=has_credentials, has_session=has_session, models=models,
+        points_per_usd=wallet.points_per_usd,
     )
     if result.status == "ok" and result.reading is not None:
         return _with_reading(card, result.reading, history, now, now)

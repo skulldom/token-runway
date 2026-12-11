@@ -67,7 +67,8 @@ def make_service(
         store.set_credentials(wallet_id, "u", SECRET)
     reader, logins = FakeReader(results), FakeLogins()
     config = parse_config({"wallets": [{"id": i, "title": i, "login_url": f"https://{i}.example/"} for i in ids]})
-    service = BoardService(config, store, SnapshotStore(tmp_path / "snapshots.db"), reader_factory=lambda: reader)
+    service = BoardService(config, store, SnapshotStore(tmp_path / "snapshots.db"), reader_factory=lambda: reader,
+                           config_path=tmp_path / "config.json")  # 设置只写进临时目录，不碰本机的真实配置
     service.logins = logins
     return service, reader, logins
 
@@ -278,3 +279,21 @@ def test_a_desk_provider_can_be_hidden(tmp_path):
         service.refresh_once()
         assert [p["name"] for p in service.state()["providers"]] == ["MiniMax Coding Plan", "智谱 GLM Coding Plan", "火山方舟 Coding Plan"]
         assert service.state()["providers"][0]["windows"][0]["ratio"] == pytest.approx(0.53)
+
+
+def test_hiding_relay_cards_is_remembered_in_the_local_config(tmp_path):
+    import json
+
+    from token_runway.config import save_setting
+    service, _reader, _logins = make_service(tmp_path, {}, "a")
+    config_path = service._config_path  # 这条测试用的就是临时目录里的配置文件
+    config_path.write_text('{"refresh_minutes": 20, "wallets": [{"id": "a", "login_url": "https://a.example/"}]}',
+                           encoding="utf-8")
+    assert service.state()["hide_wallets"] is False
+    service.set_hide_wallets(True)
+    assert service.state()["hide_wallets"] is True
+    saved = json.loads(config_path.read_text(encoding="utf-8"))  # 记到了本机配置里，别的设置没动
+    assert saved["hide_wallets"] is True and saved["refresh_minutes"] == 20 and len(saved["wallets"]) == 1
+    save_setting("refresh_minutes", 20, config_path)  # 只改一项时其它项原样保留
+    service.set_hide_wallets(False)
+    assert json.loads(config_path.read_text(encoding="utf-8"))["hide_wallets"] is False

@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Callable
 
 from .app_logging import get_logger
 from .cards import card_from_result, model_card, provider_cards
-from .config import AppConfig, WalletConfig
+from .config import AppConfig, WalletConfig, save_setting
 from .history import last_readings
 from .login_manager import LoginManager
 from .model_watch import DESK_UNREACHABLE, desk_key, web_key
@@ -42,15 +43,16 @@ class BoardService:
 
     def __init__(self, config: AppConfig, store: SecretsStore, snapshots: SnapshotStore,
                  reader_factory: Callable[[], Reader] | None = None,
-                 model_store: ModelStore | None = None) -> None:
+                 model_store: ModelStore | None = None, config_path: Path | None = None) -> None:
         self.config = config
+        self._config_path = config_path  # 设置写回哪个配置文件；不传就是本机那个
         self.store = store
         self.snapshots = snapshots
         self.logins = LoginManager(config, store, self._login_progress, self._login_result)
         self.on_change: Callable[[], None] | None = None
         self._new_reader = reader_factory or (lambda: BatchReader(store, config.browser_proxy, config.use_grok_login))
         self._lock = threading.RLock()
-        self._state = BoardState(refresh_minutes=config.refresh_minutes)
+        self._state = BoardState(refresh_minutes=config.refresh_minutes, hide_wallets=config.hide_wallets)
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._paused: set[str] = set()  # 登录没成功的钱包，等人点「登录」再试
@@ -115,6 +117,12 @@ class BoardService:
         self.store.set_usage_desk_url(url)
         self._set(desk_configured=True)
         self.refresh_now()
+
+    def set_hide_wallets(self, hidden: bool) -> None:
+        """收起或展开「网页账号」这一块，并记到本机配置里，下次打开保持不变。"""
+        self.config.hide_wallets = hidden
+        save_setting("hide_wallets", hidden, self._config_path)
+        self._set(hide_wallets=hidden)
 
     def save_and_login(self, wallet_id: str, username: str, password: str) -> None:
         self._wallet(wallet_id)

@@ -60,6 +60,12 @@ body::before {
 .topbar .btn { margin-left: auto; }
 .section-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 12px 0 10px; }
 .section-head h2 { margin: 0; color: var(--muted); font: 600 12px/1.4 var(--font-text); letter-spacing: 0.14em; }
+/* 「隐藏中转站」开关；收起时「网页账号」这一块只剩标题那一行 */
+.toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); font-size: 12px; cursor: pointer; }
+.toggle input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+section.collapsed .grid { display: none; }
+section.collapsed .section-head { margin-bottom: 0; }
+
 .desk-form { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
 .desk-form input { width: 300px; }
 .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(268px, 1fr)); }

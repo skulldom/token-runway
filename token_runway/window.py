@@ -43,6 +43,10 @@ class Bridge:
         self._service.refresh_now()
         return {"ok": True}
 
+    def set_hide_wallets(self, hidden: bool) -> dict[str, Any]:
+        self._service.set_hide_wallets(bool(hidden))
+        return {"ok": True}
+
     def set_desk_url(self, url: str) -> dict[str, Any]:
         return self._do(self._service.set_desk_url, url)
 
@@ -110,7 +114,7 @@ def main() -> None:
     models = ModelStore()
     service = BoardService(config, store, SnapshotStore(), model_store=models)
     window = webview.create_window(
-        "额度看板", url=str(UI_FILE), js_api=Bridge(service), width=960, height=820,
+        "额度看板", url=str(UI_FILE), js_api=Bridge(service), width=960, height=840,
         min_size=(560, 420), background_color="#06080D", text_select=True,
     )
     notifier = Notifier(lambda: push(window, service))

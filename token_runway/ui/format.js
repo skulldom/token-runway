@@ -70,6 +70,9 @@
     const notes = [];
     if (card.used != null && card.total != null) notes.push(`已用 ${num(card.used)} / 共 ${num(card.total)}`);
     else if (card.daily_drop != null) notes.push(`近 7 天每天降 ${num(card.daily_drop)}`);
+    if (card.points_per_usd > 0 && card.unit === '积分' && card.remaining != null) {
+      notes.push(`约 ${(card.remaining / card.points_per_usd).toFixed(2)} 美元`);  // 比如 b.ai：100 万积分 = 1 美元
+    }
     if (card.basis === 'expiry') notes.push(`到期日 ${card.expires_at.slice(0, 10)}`);
     else if (card.basis === 'reset') {
       if (card.exhaust_before_reset === true) notes.push('按本周用量，重置前会用完');
@@ -112,8 +115,9 @@
     const meta = card.status === 'ok'
       ? `${SOURCE[card.source] || '登录后的接口'} · ${clock(card.updated_at)} 更新`
       : (hasReading ? `这是上次读到的数字（${clock(card.updated_at)}）` : '');
-    const clear = card.has_credentials && card.status !== 'waiting_login'
-      ? '<button class="link" type="button" data-action="forget">清除账号</button>' : '';
+    const clear = (card.has_credentials || card.has_session) && card.status !== 'waiting_login'
+      ? `<button class="link" type="button" data-action="forget">${card.has_credentials ? '清除账号' : '清除登录状态'}</button>`
+      : '';
     const footer = meta || clear ? `<p class="meta"><span>${esc(meta)}</span>${clear}</p>` : '';
     return `<article class="card" data-key="${esc(card.id)}" data-level="${card.level}">
       <div class="card-top"><span class="card-title">${esc(card.title)}</span>${stateTag(card)}</div>
