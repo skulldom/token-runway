@@ -14,6 +14,7 @@ from typing import Any
 import requests
 
 from .app_logging import get_logger
+from .model_extract import extract_models
 from .timeutil import now_local
 from .usage_fields import as_text, first_value
 from .usage_windows import UsageWindow, parse_windows
@@ -46,6 +47,7 @@ class UsageProvider:
     ok: bool = True
     error: str | None = None
     windows: list[UsageWindow] = field(default_factory=list)
+    models: list[str] = field(default_factory=list)  # 快照里带了模型名单时有内容
 
 
 def _known_key(text: str) -> str | None:
@@ -107,6 +109,7 @@ def parse_snapshots(payload: object, now: datetime | None = None) -> list[UsageP
             provider.error = error
         else:
             provider.windows = parse_windows(item, now)
+            provider.models = extract_models(item)
         existing = merged.get(provider.key)
         if existing is None:
             merged[provider.key] = provider

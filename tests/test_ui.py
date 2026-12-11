@@ -6,22 +6,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError, sync_playwright
+from chromium_check import chromium_ready
+from playwright.sync_api import sync_playwright
 
 UI_FILE = Path(__file__).resolve().parent.parent / "token_runway" / "ui" / "index.html"
 TZ = timezone(timedelta(hours=8))
 NOW = datetime(2026, 12, 11, 10, 0, tzinfo=TZ)
 
-
-def _chromium_ready() -> bool:
-    try:
-        with sync_playwright() as playwright:
-            return Path(playwright.chromium.executable_path).exists()
-    except (PlaywrightError, OSError):
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _chromium_ready(), reason="没装 Playwright 的 Chromium")
+pytestmark = pytest.mark.skipif(not chromium_ready(), reason="没装 Playwright 的 Chromium")
 
 
 def iso(days: float = 0) -> str:
@@ -164,3 +156,58 @@ def test_text_from_sites_is_escaped(page):
 def test_page_fits_narrow_window(page):
     show(page, state())
     assert page.evaluate("document.documentElement.scrollWidth") <= page.evaluate("document.documentElement.clientWidth")
+
+
+def model_info(**overrides) -> dict:
+    info = {"state": "ok", "message": "", "names": ["glm-4.6", "glm-4.5"], "added": [], "removed": [],
+            "checked_at": iso(), "source": "接口", "baseline": True}
+    info.update(overrides)
+    return info
+
+
+def test_card_without_model_info_shows_nothing_about_models(page):
+    show(page, state())
+    assert page.locator("#wallets .models").count() == 0
+
+
+def test_first_record_says_it_recorded_the_current_models(page):
+    show(page, state(wallets=[wallet(models=model_info())]))
+    block = page.locator("#wallets .models")
+    assert "已记录当前模型（2 个）" in block.inner_text()
+    assert not block.evaluate("node => node.open")  # 没有变化时收起
+
+
+def test_new_and_removed_models_are_spelled_out_and_expanded(page):
+    info = model_info(names=["glm-4.6", "glm-5"], added=["glm-5"], removed=["glm-4.5"], baseline=False)
+    show(page, state(wallets=[wallet(models=info)]))
+    block = page.locator("#wallets .models")
+    text = block.inner_text()
+    assert "新增 1 个模型：glm-5" in text and "下架 1 个模型：glm-4.5" in text
+    assert block.evaluate("node => node.open")
+
+
+def test_failed_model_query_keeps_showing_the_old_list(page):
+    info = model_info(state="failed", message="这次没读到模型")
+    show(page, state(wallets=[wallet(models=info)]))
+    assert "这次没读到模型，先显示上次的名单" in page.locator("#wallets .models summary").inner_text()
+
+
+def test_desk_without_models_says_so_on_its_card(page):
+    info = model_info(state="not_provided", message="用量台没给模型", names=[])
+    show(page, state(providers=[provider(models=info)]))
+    assert "用量台没给模型" in page.locator("#desk .card").inner_text()
+
+
+def test_a_failed_read_is_stated_even_when_an_older_change_is_still_listed(page):
+    info = model_info(state="not_found", message="这次没读到模型", added=["glm-5"], baseline=False)
+    show(page, state(wallets=[wallet(models=info)]))
+    block = page.locator("#wallets .models")
+    assert "这次没读到模型，先显示上次的名单" in block.locator("summary").inner_text()
+    assert "新增 1 个模型：glm-5" in block.locator(".change").inner_text()
+    assert block.evaluate("node => node.open")
+
+
+def test_desk_that_stopped_giving_models_says_so_even_if_it_gave_them_before(page):
+    info = model_info(state="not_provided", message="用量台没给模型")
+    show(page, state(providers=[provider(models=info)]))
+    assert "用量台没给模型，先显示上次的名单" in page.locator("#desk .models summary").inner_text()

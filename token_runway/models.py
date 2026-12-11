@@ -18,6 +18,20 @@ class WindowCard:
 
 
 @dataclass
+class ModelCard:
+    """一张卡上的模型名单信息。"""
+
+    state: str = ""             # ok 读到了 / failed 这次没读到 / not_provided 用量台没给 / no_session 还没登录 / "" 还没查过
+    message: str = ""           # 最近一次查询的说明
+    names: list[str] = field(default_factory=list)      # 上次读到的名单
+    added: list[str] = field(default_factory=list)      # 和上一份相比新增的
+    removed: list[str] = field(default_factory=list)    # 和上一份相比下架的
+    checked_at: str | None = None  # 名单是什么时候读到的
+    source: str | None = None      # 从哪里读到的
+    baseline: bool = False         # 这份名单是不是第一次记录下来的
+
+
+@dataclass
 class ProviderCard:
     key: str
     name: str
@@ -25,6 +39,7 @@ class ProviderCard:
     error: str | None = None
     windows: list[WindowCard] = field(default_factory=list)
     level: str = "none"
+    models: ModelCard | None = None
 
 
 @dataclass
@@ -51,6 +66,7 @@ class WalletCard:
     stale: bool = False                # 这次没读到，显示的是上次的数字
     has_credentials: bool = False
     has_session: bool = False
+    models: ModelCard | None = None
 
 
 @dataclass

@@ -47,6 +47,19 @@ VERIFY_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>安全�
 AUTO_PASS = """<script>setTimeout(async () => {
   await fetch('/api/verify-done'); location.href = '/dashboard'; }, %d);</script>"""
 
+# 模型列表页：页面自己请求 /api/models（OpenAI 风格的名单）
+MODELS_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>模型</title></head><body>
+<h1>模型列表</h1><div id="out">加载中</div>
+<script>
+fetch('/api/models').then(r => r.json()).then(d => {
+  document.getElementById('out').innerHTML = d.data.map(m => '<p>' + m.id + '</p>').join('');
+});
+</script></body></html>"""
+
+# 没有接口、只在页面上把模型名一行一个列出来的页面
+MODELS_TEXT_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>模型</title></head><body>
+<h1>可用模型</h1><p>glm-4.6</p><p>gpt-5.2</p><p>版本 v1.2.3</p></body></html>"""
+
 
 class FakeSite:
     """用 with 打开；base_url 是它的地址。"""
@@ -64,6 +77,8 @@ class FakeSite:
             "prepaidBalance": {"balance": 20.5, "currency": "USD"},
             "monthlyBilling": {"used": 999, "limit": 1000},
         }
+        self.models: Any = {"object": "list", "data": [{"id": "fake-model-1", "object": "model"},
+                                                       {"id": "fake-model-2", "object": "model"}]}
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
@@ -113,18 +128,27 @@ class FakeSite:
 
             def do_GET(self) -> None:  # noqa: N802 —— 基类规定的方法名
                 path = urlsplit(self.path).path
-                if path in ("/", "/dashboard", "/grok", "/text-only"):
+                if path in ("/", "/dashboard", "/grok", "/text-only", "/models", "/models-text"):
                     if not self._logged_in():
                         self._redirect("/login?next=" + path)  # 登录后回到原来要去的页面
                         return
                     if path == "/text-only":
                         self._send(TEXT_PAGE)
+                    elif path == "/models":
+                        self._send(MODELS_PAGE)
+                    elif path == "/models-text":
+                        self._send(MODELS_TEXT_PAGE)
                     else:
                         self._send(DASHBOARD_PAGE % ("/api/grok/quota" if path == "/grok" else "/api/wallet/balance"))
                 elif path == "/login":
                     self._send(LOGIN_PAGE)
                 elif path == "/verify":
                     self._send(VERIFY_PAGE % (AUTO_PASS % site.auto_pass_delay_ms if site.auto_pass_verification else ""))
+                elif path == "/api/models":
+                    if not self._logged_in():
+                        self._json({"error": "unauthorized"}, status=401)
+                        return
+                    self._json(site.models)
                 elif path in ("/api/wallet/balance", "/api/grok/quota"):
                     if not self._logged_in():
                         self._json({"error": "unauthorized"}, status=401)

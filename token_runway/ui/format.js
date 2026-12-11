@@ -118,6 +118,7 @@
       ${hasReading ? `<div class="value"><span class="value-label">${card.weekly ? '本周剩' : '剩'}</span><b>${num(card.remaining)}</b>`
         + `<span class="unit">${esc(card.unit)}</span></div>${meter(ratio)}${runway(card)}` : ''}
       ${card.status !== 'ok' ? `<p class="notice">${esc(card.message)}</p>` : ''}
+      ${tr.modelsBlock(card.models)}
       ${walletActions(card, formOpen)}
       <p class="error" role="alert" hidden></p>
       ${footer}
@@ -138,7 +139,7 @@
       <div class="card-top"><span class="card-title">${esc(provider.name)}</span>
       <span class="state" data-tone="${tone}">${ICON[tone]}${esc(label)}</span></div>
       ${provider.ok ? '' : `<p class="notice">${esc(provider.error || '用量台没有返回这一家的数据')}</p>`}
-      ${windows}</article>`;
+      ${windows}${tr.modelsBlock(provider.models)}</article>`;
   }
 
   function deskPlaceholder(message) {

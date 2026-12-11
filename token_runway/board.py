@@ -7,20 +7,23 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Callable
 
 from .app_logging import get_logger
-from .cards import card_from_result, provider_cards
+from .cards import card_from_result, model_card, provider_cards
 from .config import AppConfig, WalletConfig
 from .history import last_readings
 from .login_manager import LoginManager
-from .models import BoardState, WalletCard
+from .model_watch import DESK_UNREACHABLE, desk_key, web_key
+from .models import BoardState, ModelCard, WalletCard
+from .model_store import ModelStore
 from .reader import BatchReader, Reader
 from .secrets_store import SecretsStore
 from .snapshots import Snapshot, SnapshotStore
 from .timeutil import now_local
-from .usage_desk import UsageDeskError, fetch_snapshots
+from .usage_desk import UsageDeskError, UsageProvider, fetch_snapshots
 from .web_extract import Reading
 from .web_result import WebResult
 
@@ -38,7 +41,8 @@ class BoardService:
     """看板的全部状态和操作。窗口只调用这里的方法。"""
 
     def __init__(self, config: AppConfig, store: SecretsStore, snapshots: SnapshotStore,
-                 reader_factory: Callable[[], Reader] | None = None) -> None:
+                 reader_factory: Callable[[], Reader] | None = None,
+                 model_store: ModelStore | None = None) -> None:
         self.config = config
         self.store = store
         self.snapshots = snapshots
@@ -53,8 +57,29 @@ class BoardService:
         self._prompted: set[str] = set()  # 已经为它自动弹过验证窗口的钱包，不再反复弹
         self._last: dict[str, tuple[Reading, datetime]] = {}
         self._thread: threading.Thread | None = None
+        self.models = model_store  # 二期的模型名单存储。不传就不显示模型信息
+        self.on_desk_changed: Callable[[], None] | None = None  # 用量台恢复读取后通知
+        self.on_login: Callable[[str], None] | None = None  # 某个钱包登录成功后通知（二期用它去查模型名单）
+        self._desk_providers: list[UsageProvider] | None = None
         self._take_desk_url_from_config()
         self._restore_wallets()
+
+    def _model_cards(self) -> dict[str, ModelCard]:
+        if self.models is None:
+            return {}
+        with self._lock:
+            keys = [web_key(card.id) for card in self._state.wallets] + [desk_key(p.key) for p in self._desk_providers or []]
+        return {key: model_card(self.models.get(key)) for key in keys}
+
+    def reload_models(self) -> None:
+        """模型名单有了变化：把每张卡上的名单信息换成最新的。"""
+        if self.models is None:
+            return
+        with self._lock:
+            cards = {web_key(card.id): model_card(self.models.get(web_key(card.id))) for card in self._state.wallets}
+            self._state.wallets = [replace(card, models=cards.get(web_key(card.id))) for card in self._state.wallets]
+            self._state.providers = provider_cards(self._desk_providers or [], self._model_cards())
+        self._notify()
 
     def _take_desk_url_from_config(self) -> None:
         """配置文件里手填的用量台地址，挪进加密文件保存。"""
@@ -116,6 +141,8 @@ class BoardService:
         self.logins.cancel(wallet_id)
         self.store.forget(wallet_id)
         self.snapshots.delete(wallet_id)
+        if self.models is not None:
+            self.models.forget(web_key(wallet_id))
         with self._lock:
             self._last.pop(wallet_id, None)
             self._paused.discard(wallet_id)
@@ -160,19 +187,29 @@ class BoardService:
     def _refresh_desk(self) -> None:
         url = self.store.usage_desk_url()
         if not url:
+            self._desk_providers = None
             self._set(desk_configured=False, desk_error="还没有填写用量台地址", providers=[])
             return
         try:
             providers = fetch_snapshots(url)
         except UsageDeskError as exc:
             LOG.warning("用量台读不到：%s", exc)
+            self._desk_providers = None  # 卡片已经清掉，不能再按旧数据生成回来
             self._set(desk_configured=True, desk_error=str(exc), providers=[])
             return
         except Exception:
             LOG.exception("读用量台时出错")
+            self._desk_providers = None
             self._set(desk_configured=True, desk_error="读取用量台时出错，详情见日志", providers=[])
             return
-        self._set(desk_configured=True, desk_error=None, providers=provider_cards(providers))
+        self._desk_providers = providers
+        cards = self._model_cards()
+        self._set(desk_configured=True, desk_error=None, providers=provider_cards(providers, cards))
+        if self.on_desk_changed is not None and any(
+            card is not None and card.message == DESK_UNREACHABLE
+            for key, card in cards.items() if key.startswith("desk:")
+        ):
+            self.on_desk_changed()  # 用量台刚恢复（或刚填好地址）：让模型查询马上补上那四张卡的模型信息
 
     def _refresh_wallets(self) -> None:
         with self._lock:
@@ -220,6 +257,8 @@ class BoardService:
                 reset_at=reading.reset_at, source=reading.path,
             ))
         self._replace(self._card(wallet, result))
+        if result.status == "ok" and self.on_login is not None:
+            self.on_login(wallet.id)  # 读到了余额说明已经登录；模型名单还没读到时，模型查询会马上再查一次
 
     def _login_progress(self, wallet_id: str, message: str) -> None:
         self._replace(self._card(self._wallet(wallet_id), WebResult(wallet_id, "waiting_login", message)))
@@ -243,9 +282,10 @@ class BoardService:
     def _card(self, wallet: WalletConfig, result: WebResult) -> WalletCard:
         with self._lock:
             last = self._last.get(wallet.id)
+            models = model_card(self.models.get(web_key(wallet.id))) if self.models is not None else None
         return card_from_result(
             wallet, result, self.snapshots.recent(wallet.id, now_local() - WINDOW), now_local(), last,
-            self.store.credentials(wallet.id) is not None, self.store.session(wallet.id) is not None,
+            self.store.credentials(wallet.id) is not None, self.store.session(wallet.id) is not None, models,
         )
 
     def _set(self, **changes: object) -> None:

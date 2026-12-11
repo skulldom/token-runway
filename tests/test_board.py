@@ -9,6 +9,7 @@ from fake_desk import FakeDesk
 
 from token_runway.board import BoardService
 from token_runway.config import WalletConfig, parse_config
+from token_runway.model_store import ModelStore
 from token_runway.secrets_store import SecretsStore
 from token_runway.snapshots import SnapshotStore
 from token_runway.timeutil import now_local
@@ -197,3 +198,70 @@ def test_desk_url_must_be_http(tmp_path):
     service, _reader, _logins = make_service(tmp_path, {}, "a")
     with pytest.raises(ValueError):
         service.set_desk_url("192.0.2.10:9000")
+
+
+def test_model_info_on_cards_follows_the_model_store(tmp_path):
+    store = SecretsStore(tmp_path / "secrets.dpapi")
+    store.set_credentials("a", "u", SECRET)
+    models = ModelStore(tmp_path / "models.json")
+    reader = FakeReader({"a": WebResult("a", "ok", reading=reading(10))})
+    config = parse_config({"wallets": [{"id": "a", "title": "a", "login_url": "https://a.example/"}]})
+    woken: list[str] = []
+    service = BoardService(config, store, SnapshotStore(tmp_path / "snapshots.db"),
+                           reader_factory=lambda: reader, model_store=models)
+    service.logins = FakeLogins()
+    service.on_login = woken.append
+    assert service.state()["wallets"][0]["models"] is None  # 还没查过，卡片上不显示
+    service.refresh_once()
+    assert woken == ["a"]  # 第一次读到余额，提醒去查这个网站的模型名单
+    models.succeed("web:a", ["glm-4.6"], "接口", now_local())
+    service.reload_models()
+    assert service.state()["wallets"][0]["models"]["names"] == ["glm-4.6"]
+    woken.clear()
+    service.refresh_once()
+    assert woken == ["a"]  # 每次读到余额都会通知一次；要不要真的去查，由模型查询按间隔决定
+    service.forget("a")
+    assert models.get("web:a").names == []  # 清除账号时，名单记录一并删掉
+
+
+def test_desk_cards_keep_model_info_across_balance_refreshes(tmp_path):
+    with FakeDesk(DESK_PAYLOAD) as desk:
+        store = SecretsStore(tmp_path / "secrets.dpapi")
+        store.set_usage_desk_url(desk.base_url)
+        models = ModelStore(tmp_path / "models.json")
+        models.fail("desk:minimax", "not_provided", "用量台没给模型", now_local())
+        config = parse_config({"wallets": [{"id": "none", "title": "没有账号的", "login_url": "https://none.example/"}]})
+        service = BoardService(config, store, SnapshotStore(tmp_path / "snapshots.db"),
+                               reader_factory=lambda: FakeReader({}), model_store=models)
+        service.refresh_once()
+        assert service.state()["providers"][0]["models"]["message"] == "用量台没给模型"
+        service.refresh_once()  # 15 分钟一次的余额刷新不应该把模型信息冲掉
+        assert service.state()["providers"][0]["models"]["message"] == "用量台没给模型"
+        store.set_usage_desk_url("http://127.0.0.1:1")  # 用量台连不上了
+        service.refresh_once()
+        assert service.state()["providers"] == []
+        service.reload_models()  # 之后模型名单有更新，也不能把旧卡片带回来
+        assert service.state()["providers"] == []
+
+
+def test_a_reachable_desk_makes_the_model_query_follow_at_once(tmp_path):
+    from token_runway.model_watch import DESK_UNREACHABLE
+    with FakeDesk(DESK_PAYLOAD) as desk:
+        store = SecretsStore(tmp_path / "secrets.dpapi")
+        store.set_usage_desk_url(desk.base_url)
+        models = ModelStore(tmp_path / "models.json")
+        models.fail("desk:minimax", "failed", DESK_UNREACHABLE, now_local())
+        config = parse_config({"wallets": [{"id": "none", "title": "没有账号的", "login_url": "https://none.example/"}]})
+        service = BoardService(config, store, SnapshotStore(tmp_path / "snapshots.db"),
+                               reader_factory=lambda: FakeReader({}), model_store=models)
+        asked: list[str] = []
+
+        def check_models() -> None:  # 真实的模型查询会把记录更新掉
+            asked.append("补查")
+            models.fail("desk:minimax", "not_provided", "用量台没给模型", now_local())
+
+        service.on_desk_changed = check_models
+        service.refresh_once()  # 用量台读成功了，而模型那边的记录还写着「没读到用量台」
+        assert asked == ["补查"]
+        service.refresh_once()  # 之后是正常的余额刷新，不需要再提醒
+        assert asked == ["补查"]

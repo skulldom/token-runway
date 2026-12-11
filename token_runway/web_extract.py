@@ -130,7 +130,7 @@ def extract_from_payloads(
     return _pick(readings)
 
 
-def _resolve(payload: object, path: str) -> object | None:
+def resolve_path(payload: object, path: str) -> object | None:
     """按 a.b.0.c 这样的点号路径取值；中途走不通返回 None。"""
     node = payload
     for part in path.split("."):
@@ -145,7 +145,7 @@ def _resolve(payload: object, path: str) -> object | None:
 
 def extract_by_paths(payload: object, paths: dict[str, str], now: datetime | None = None) -> Reading | None:
     """按配置里写死的字段路径取值：remaining / used / total / unit / expires_at / reset_at。"""
-    values = {name: _resolve(payload, path) for name, path in paths.items() if path}
+    values = {name: resolve_path(payload, path) for name, path in paths.items() if path}
     used, total = as_amount(values.get("used")), as_amount(values.get("total"))
     remaining = as_amount(values.get("remaining"))
     if remaining is None and used is not None and total is not None:

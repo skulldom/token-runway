@@ -25,8 +25,8 @@ COUNTDOWN_WORDS = ("in", "second", "seconds", "sec", "after", "秒", "倒计时"
 # 周
 WEEK_WORDS = ("week", "weekly", "周")
 # 不要的：预充值、账单、每分钟限速、单价。每月额度本身要显示，所以「月」不在里面
-REJECT_WORDS = ("prepaid", "minute", "rpm", "tpm", "billing", "bill", "invoice", "statement",
-                "price", "cost", "预充值", "每分钟", "限速", "账单", "单价", "价格")
+REJECT_WORDS = ("prepaid", "minute", "rpm", "tpm", "bill", "invoice", "statement",
+                "pric", "cost", "预充值", "每分钟", "限速", "账单", "单价", "价格")
 RATE_LIMIT_WORDS = ("limit", "limits")
 # 键名里直接带单位的
 UNIT_HINTS = {

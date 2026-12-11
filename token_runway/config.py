@@ -37,6 +37,10 @@ class WalletConfig:
     xhr_url_patterns: list[str] = field(default_factory=list)  # 余额接口地址关键词
     json_paths: dict[str, str] = field(default_factory=dict)   # 余额字段的精确路径
     dom_selectors: dict[str, str] = field(default_factory=dict)  # 页面元素选择器
+    # 二期：模型名单在哪里读。都留空时按默认顺序自动找（接口 → 页面文字）
+    models_url: str = ""            # 模型页面的地址；留空用 login_url
+    models_json_path: str = ""      # 接口返回里模型名单的字段路径，比如 data
+    models_selector: str = ""       # 页面上放模型名单的元素选择器
 
     @property
     def weekly(self) -> bool:
@@ -75,6 +79,9 @@ def _wallet_from(raw: dict[str, Any]) -> WalletConfig:
         xhr_url_patterns=[str(p) for p in patterns] if isinstance(patterns, list) else [],
         json_paths=_as_str_dict(raw.get("json_paths")),
         dom_selectors=_as_str_dict(raw.get("dom_selectors")),
+        models_url=str(raw.get("models_url") or ""),
+        models_json_path=str(raw.get("models_json_path") or ""),
+        models_selector=str(raw.get("models_selector") or ""),
     )
 
 

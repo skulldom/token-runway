@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .config import WalletConfig
 from .secrets_store import SecretsStore
 from .web_result import WebResult
 
+if TYPE_CHECKING:
+    from .model_result import ModelListResult
+
 
 class Reader(Protocol):
-    """读一个网页钱包。测试里用假的实现代替。"""
+    """读一个网页钱包的余额和模型名单。测试里用假的实现代替。"""
 
     def read(self, wallet: WalletConfig) -> WebResult: ...
+
+    def read_models(self, wallet: WalletConfig) -> "ModelListResult": ...
 
     def close(self) -> None: ...
 
@@ -23,11 +28,17 @@ class BatchReader:
         self._proxy = proxy
         self._session = None
 
-    def read(self, wallet: WalletConfig) -> WebResult:
+    def _browser(self):
         if self._session is None:
             from .browser_session import BrowserSession  # 用到时才加载浏览器
             self._session = BrowserSession(self._store, self._proxy)
-        return self._session.read(wallet)
+        return self._session
+
+    def read(self, wallet: WalletConfig) -> WebResult:
+        return self._browser().read(wallet)
+
+    def read_models(self, wallet: WalletConfig) -> "ModelListResult":
+        return self._browser().read_models(wallet)
 
     def close(self) -> None:
         if self._session is not None:

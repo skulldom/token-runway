@@ -68,10 +68,10 @@ VERIFICATION_JS = """() => {
 
 
 class JsonCapture:
-    """收集页面上请求到的、可能是余额接口的 JSON 返回。"""
+    """收集页面请求到的、地址里带指定关键词的 JSON 返回。读余额和读模型名单各用各的关键词。"""
 
-    def __init__(self, wallet: WalletConfig) -> None:
-        self._patterns = [p.lower() for p in (wallet.xhr_url_patterns or DEFAULT_URL_PATTERNS)]
+    def __init__(self, wallet: WalletConfig, patterns: tuple[str, ...] | None = None) -> None:
+        self._patterns = [p.lower() for p in (patterns or wallet.xhr_url_patterns or DEFAULT_URL_PATTERNS)]
         self.payloads: list[tuple[str, object]] = []
 
     def attach(self, page: Page) -> None:
@@ -88,7 +88,7 @@ class JsonCapture:
         except PlaywrightError:
             return  # 响应体拿不到（页面已跳走等），跳过
         self.payloads.append((response.url, payload))
-        LOG.debug("收到可能的余额接口：%s", response.url)
+        LOG.debug("收到一个可能用得上的接口：%s", response.url)
 
 
 def _same_place(current: str, target: str) -> bool:

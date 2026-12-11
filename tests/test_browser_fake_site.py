@@ -6,11 +6,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
+from chromium_check import chromium_ready
 from fake_site import FakeSite
-from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from token_runway.browser_login import _active_page, login_visible
 from token_runway.browser_session import BrowserSession
@@ -19,16 +18,7 @@ from token_runway.secrets_store import SecretsStore
 
 USER = "u@example.com"
 
-
-def _chromium_ready() -> bool:
-    try:
-        with sync_playwright() as playwright:
-            return Path(playwright.chromium.executable_path).exists()
-    except (PlaywrightError, OSError):
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _chromium_ready(), reason="没装 Playwright 的 Chromium")
+pytestmark = pytest.mark.skipif(not chromium_ready(), reason="没装 Playwright 的 Chromium")
 
 
 @pytest.fixture
@@ -136,6 +126,33 @@ def test_visible_login_times_out(site, session):
     )
     assert result.status == "login_failed"
     assert "验证超时" in result.message
+
+
+def test_models_are_read_with_the_saved_login(site, session):
+    session.store.set_credentials("fake", USER, site.password)
+    assert session.read(wallet(site)).status == "ok"
+    site.login_attempts.clear()
+    result = session.read_models(wallet(site, "/models"))
+    assert (result.status, result.models, result.source) == ("ok", ["fake-model-1", "fake-model-2"], "接口")
+    assert site.login_attempts == []  # 用的是保存的登录状态，不再提交密码
+
+
+def test_models_are_read_from_page_text_when_there_is_no_api(site, session):
+    session.store.set_credentials("fake", USER, site.password)
+    assert session.read(wallet(site)).status == "ok"
+    result = session.read_models(wallet(site, "/models-text"))
+    assert (result.models, result.source) == (["glm-4.6", "gpt-5.2"], "页面文字")
+
+
+def test_models_need_a_saved_login(site, session):
+    assert session.read_models(wallet(site, "/models")).status == "no_session"
+
+
+def test_models_missing_on_the_page_are_reported(site, session):
+    session.store.set_credentials("fake", USER, site.password)
+    assert session.read(wallet(site)).status == "ok"
+    result = session.read_models(wallet(site))  # 控制台页上没有模型名单
+    assert (result.status, result.message) == ("not_found", "这次没读到模型")
 
 
 def test_closed_window_leaves_no_active_page(session):

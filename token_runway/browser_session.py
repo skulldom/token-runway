@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from playwright.sync_api import Browser, BrowserContext, Error as PlaywrightError, Page, Playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+
+if TYPE_CHECKING:  # 只在类型标注里用到，不产生运行时的相互导入
+    from .model_result import ModelListResult
 
 from .app_logging import get_logger
 from .browser_login import login_headless
@@ -125,6 +128,11 @@ class BrowserSession:
         if creds is None:
             return WebResult(wallet.id, "session_expired", "登录态已失效，请重新登录")
         return login_headless(self, wallet, creds)
+
+    def read_models(self, wallet: WalletConfig) -> "ModelListResult":
+        """用保存的登录态读模型名单。具体做法在 browser_models 里。"""
+        from .browser_models import read_models  # 那个文件要用到这里的类型和常量，所以用到时才加载
+        return read_models(self, wallet)
 
     def close(self) -> None:
         for browser in self._browsers.values():

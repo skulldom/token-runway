@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 
 from .config import WalletConfig
-from .models import ProviderCard, WalletCard, WindowCard
+from .model_store import ModelRecord
+from .model_watch import desk_key
+from .models import ModelCard, ProviderCard, WalletCard, WindowCard
 from .runway import estimate_balance, estimate_weekly
 from .snapshots import Snapshot
 from .usage_desk import UsageProvider
@@ -76,12 +78,13 @@ def card_from_result(
     last: tuple[Reading, datetime] | None,
     has_credentials: bool,
     has_session: bool,
+    models: "ModelCard | None" = None,
 ) -> WalletCard:
     """一次读取的结果变成卡。这次没读到但以前读到过，就显示上次的数字并标出来。"""
     card = WalletCard(
         id=wallet.id, title=wallet.title, status=result.status, weekly=wallet.weekly,
         message=result.message or STATUS_TEXT.get(result.status, ""),
-        has_credentials=has_credentials, has_session=has_session,
+        has_credentials=has_credentials, has_session=has_session, models=models,
     )
     if result.status == "ok" and result.reading is not None:
         return _with_reading(card, result.reading, history, now, now)
@@ -92,7 +95,20 @@ def card_from_result(
     return card
 
 
-def provider_cards(providers: list[UsageProvider]) -> list[ProviderCard]:
+def model_card(record: "ModelRecord") -> "ModelCard | None":
+    """模型名单的记录变成卡片上显示的信息。还没查过时返回 None，卡片上不显示这一块。"""
+    if not record.state:
+        return None
+    return ModelCard(
+        state=record.state, message=record.message, names=list(record.names), added=list(record.added),
+        removed=list(record.removed), checked_at=record.checked_at, source=record.source,
+        baseline=record.baseline,
+    )
+
+
+def provider_cards(
+    providers: list[UsageProvider], models: dict[str, ModelCard | None] | None = None
+) -> list[ProviderCard]:
     cards: list[ProviderCard] = []
     for provider in providers:
         windows = [
@@ -103,5 +119,5 @@ def provider_cards(providers: list[UsageProvider]) -> list[ProviderCard]:
         ratios = [w.ratio for w in windows if w.ratio is not None]
         level = "danger" if not provider.ok else _level_ratio(min(ratios)) if ratios else "none"
         cards.append(ProviderCard(key=provider.key, name=provider.name, ok=provider.ok, error=provider.error,
-                                  windows=windows, level=level))
+                                  windows=windows, level=level, models=(models or {}).get(desk_key(provider.key))))
     return cards

@@ -149,6 +149,16 @@ body::before {
 .window .meter { grid-column: 1 / -1; }
 .window-meta:last-child { grid-column: 2; text-align: right; }
 
+/* 模型名单 */
+.models { margin: 0; color: var(--muted); font-size: 12px; }
+.models summary { cursor: pointer; }
+.models summary::marker { color: var(--faint); }
+.models ul { margin: 4px 0 0; padding-left: 18px; max-height: 150px; overflow: auto; }
+.models li { line-height: 1.5; }
+.models .change { margin: 4px 0 0; }
+.models .added { color: var(--ok); }
+.models .removed { color: var(--danger); }
+
 /* 按钮和表单 */
 .btn {
   height: 30px;
