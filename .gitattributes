@@ -1,0 +1,2 @@
+# 批处理文件必须用 Windows 换行，否则 if (...) 这类多行写法会读错
+*.cmd text eol=crlf
