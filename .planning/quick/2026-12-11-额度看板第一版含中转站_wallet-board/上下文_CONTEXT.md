@@ -1,24 +1,30 @@
 # 上下文
 
-接续会话 `01a262e8-1bd9-7012-a397-3d44da642024`。仓库公开，当时只有 README 和 MIT 许可证。开发在 `dev` 分支。
+接续会话 `01a262e8-1bd9-7012-a397-3d44da642024`。仓库公开，开发在 `dev` 分支。
 
 ## 已拍板
 
-- 本机看板：剩余多少，按近期余额下降估计还能用多久。不重做 CC Switch。
+- 本机看板看剩余，并估计还能用多久。不重做 CC Switch。
 - 不使用 tienne、kungf 两个 macOS 项目的代码。
-- 公开仓库。账密、令牌、Cookie、办公室地址、用户 ID 不进 Git，也不写进计划正文。
-- 天数以本程序自己的余额快照为准。不用 CC Switch 的标价美元去除站点余额。
-- 第一版包含中转站 b.ai、sssaicode.com，以及公司 NewAPI、Grok。
-- 2026-12-11：中转站由人提供网页账号和密码。密码只作本机用户数据，用 Windows DPAPI 加密。程序登录网站抓取剩余额度。
-- 界面是 WebView2 小窗口（pywebview）。抓取用 Playwright 的 Chromium，因为 sssaicode 对普通 HTTP 会返回拦截页。
-- 本机 Python 3.12.7，WebView2 已安装。
+- 账密、Cookie、内网地址不进 Git，也不写进计划正文。
+- 预充值的天数以本程序自己的余额快照为准。
+- 中转站网页账号用 Windows DPAPI 加密，只留在本机用户目录。
+- 界面是 WebView2 小窗口。网页登录用 Playwright 的 Chromium。
 
-## 审核时改掉的三点
+## 2026-12-11 按现有资源改范围
 
-- 中转站不能再配 API Key 或 dashboard token。那和「用网页账密抓取」不一致。b.ai 的公开余额接口只在登录后的页面自己请求到时拿来读数。
-- 示例配置里不能留密码字段，哪怕是空的。空字段容易被填上后误提交。
-- 「这一版不做登录」只适用于供应商切换。中转站控制台登录要做，并且 15 分钟刷新复用 Cookie，不每次提交密码。
+人列出的是：公司用量台、蚂蚁 Token Plan 规模版、b.ai、sssaicode、天翼云开通管理、claudeagent。随后补上 Grok，只要周额度。
 
-## 本机卡片和钱包
+公司那条内网页面标题是 Usage Desk，接口 `/api/snapshots` 已在查 MiniMax、智谱、火山、蚂蚁数科 Coding Plan。`/api/status` 不是 NewAPI。所以第一版不再写公司 NewAPI 的 `/api/user/self`，改为读用量台。用量台地址只放本机配置。
 
-b.ai、sssaicode、公司额度在多个 CLI 里各配过一次。看板记的是网站账号，不改 CC Switch 的切换和代理。
+蚂蚁控制台 Token Plan（已用/总量/到期日）和用量台里的蚂蚁 Coding Plan 不是同一张卡。后者当时返回密钥无效。
+
+天翼云和 claudeagent 是网页额度，走和 b.ai、sssaicode 相同的登录抓取。天翼云单位按页面上的百万 Tokens。有到期日的套餐，取「按下降的天数」和「距到期天数」里更短的一个。
+
+## Grok
+
+登录 [grok.com/dashboard](https://grok.com/dashboard)。官方说明这一页有周额度用了多少、下次重置，旁边还有预充值余额。看板只取周额度。预充值余额、按月账单、API 的每分钟限速都不进卡片。账密和其它网页账号一样加密留在本机。
+
+## 仍不做
+
+托盘、供应商切换。智谱、火山、MiniMax 只通过用量台显示，不另做网页登录。Grok 不显示周额度以外的数字。
