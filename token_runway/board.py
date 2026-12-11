@@ -1,0 +1,264 @@
+"""看板服务：定时读用量台和各网页钱包，整理成一份状态交给窗口。
+
+读取在后台线程里做，每 refresh_minutes 一轮，也可以手动触发。
+一家读不到只记在它自己的卡上，其它卡照常显示。
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta
+from typing import Callable
+
+from .app_logging import get_logger
+from .cards import card_from_result, provider_cards
+from .config import AppConfig, WalletConfig
+from .history import last_readings
+from .login_manager import LoginManager
+from .models import BoardState, WalletCard
+from .reader import BatchReader, Reader
+from .secrets_store import SecretsStore
+from .snapshots import Snapshot, SnapshotStore
+from .timeutil import now_local
+from .usage_desk import UsageDeskError, fetch_snapshots
+from .web_extract import Reading
+from .web_result import WebResult
+
+LOG = get_logger("service")
+WINDOW = timedelta(days=7)      # 估天数看最近 7 天
+KEEP_DAYS = timedelta(days=8)   # 快照保留 8 天
+UNCONFIGURED = "还没有填写这个网站的账号"
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat(timespec="seconds") if value is not None else None
+
+
+class BoardService:
+    """看板的全部状态和操作。窗口只调用这里的方法。"""
+
+    def __init__(self, config: AppConfig, store: SecretsStore, snapshots: SnapshotStore,
+                 reader_factory: Callable[[], Reader] | None = None) -> None:
+        self.config = config
+        self.store = store
+        self.snapshots = snapshots
+        self.logins = LoginManager(config, store, self._login_progress, self._login_result)
+        self.on_change: Callable[[], None] | None = None
+        self._new_reader = reader_factory or (lambda: BatchReader(store, config.browser_proxy))
+        self._lock = threading.RLock()
+        self._state = BoardState(refresh_minutes=config.refresh_minutes)
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._paused: set[str] = set()  # 登录没成功的钱包，等人点「登录」再试
+        self._prompted: set[str] = set()  # 已经为它自动弹过验证窗口的钱包，不再反复弹
+        self._last: dict[str, tuple[Reading, datetime]] = {}
+        self._thread: threading.Thread | None = None
+        self._take_desk_url_from_config()
+        self._restore_wallets()
+
+    def _take_desk_url_from_config(self) -> None:
+        """配置文件里手填的用量台地址，挪进加密文件保存。"""
+        url = self.config.usage_desk_base_url
+        if url and not self.store.usage_desk_url():
+            self.store.set_usage_desk_url(url)
+        self._state.desk_configured = bool(self.store.usage_desk_url())
+
+    def _restore_wallets(self) -> None:
+        """刚打开时：登录过的钱包先显示上次读到的数字，其它显示未配置。"""
+        self._last = last_readings(self.snapshots, self.store, self.config.wallets, now_local())
+        cards = []
+        for wallet in self.config.wallets:
+            configured = bool(self.store.credentials(wallet.id) or self.store.session(wallet.id))
+            status = "pending" if configured else "need_credentials"
+            cards.append(self._card(wallet, WebResult(wallet.id, status)))
+        self._state.wallets = cards
+
+    # ---------- 窗口调用的操作 ----------
+
+    def state(self) -> dict:
+        with self._lock:
+            return self._state.to_dict()
+
+    def refresh_now(self) -> None:
+        """要求再读一轮。正在读的那一轮结束后马上开始。"""
+        self._wake.set()
+
+    def set_desk_url(self, url: str) -> None:
+        url = url.strip()
+        if not url.lower().startswith(("http://", "https://")):
+            raise ValueError("用量台地址要以 http:// 或 https:// 开头")
+        self.store.set_usage_desk_url(url)
+        self._set(desk_configured=True)
+        self.refresh_now()
+
+    def save_and_login(self, wallet_id: str, username: str, password: str) -> None:
+        self._wallet(wallet_id)
+        if not username.strip() or not password:
+            raise ValueError("账号和密码都要填")
+        self.store.set_credentials(wallet_id, username.strip(), password)
+        self.start_login(wallet_id)
+
+    def start_login(self, wallet_id: str) -> None:
+        """弹出浏览器登录这个钱包。"""
+        wallet = self._wallet(wallet_id)
+        if self.store.credentials(wallet_id) is None:
+            raise ValueError("请先填写这个网站的账号和密码")
+        with self._lock:
+            self._paused.discard(wallet_id)
+            self._prompted.discard(wallet_id)
+        reason = self.logins.start(wallet)
+        if reason:
+            raise RuntimeError(reason)
+
+    def forget(self, wallet_id: str) -> None:
+        """清除这个钱包的账号、密码、登录态和消耗记录。"""
+        wallet = self._wallet(wallet_id)
+        self.logins.cancel(wallet_id)
+        self.store.forget(wallet_id)
+        self.snapshots.delete(wallet_id)
+        with self._lock:
+            self._last.pop(wallet_id, None)
+            self._paused.discard(wallet_id)
+            self._prompted.discard(wallet_id)
+        self._replace(self._card(wallet, WebResult(wallet_id, "need_credentials", UNCONFIGURED)))
+
+    # ---------- 后台读取 ----------
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="refresh", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                self.refresh_once()
+            except Exception:
+                LOG.exception("这一轮读取出错，下一轮继续")
+            self._wake.wait(timeout=self.config.refresh_minutes * 60)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
+
+    def refresh_once(self) -> None:
+        """读一轮：先用量台，再逐个网页钱包。"""
+        LOG.info("开始一轮读取")
+        self._set(refreshing=True)
+        try:
+            self._refresh_desk()
+            self._refresh_wallets()
+            self.snapshots.prune(now_local() - KEEP_DAYS)
+        finally:
+            now = now_local()
+            self._set(refreshing=False, last_refresh_at=_iso(now),
+                      next_refresh_at=_iso(now + timedelta(minutes=self.config.refresh_minutes)))
+            LOG.info("这一轮读取结束")
+
+    def _refresh_desk(self) -> None:
+        url = self.store.usage_desk_url()
+        if not url:
+            self._set(desk_configured=False, desk_error="还没有填写用量台地址", providers=[])
+            return
+        try:
+            providers = fetch_snapshots(url)
+        except UsageDeskError as exc:
+            LOG.warning("用量台读不到：%s", exc)
+            self._set(desk_configured=True, desk_error=str(exc), providers=[])
+            return
+        except Exception:
+            LOG.exception("读用量台时出错")
+            self._set(desk_configured=True, desk_error="读取用量台时出错，详情见日志", providers=[])
+            return
+        self._set(desk_configured=True, desk_error=None, providers=provider_cards(providers))
+
+    def _refresh_wallets(self) -> None:
+        with self._lock:
+            paused = set(self._paused)
+        pending = [
+            w for w in self.config.wallets
+            if w.id not in paused and not self.logins.busy(w.id)
+            and (self.store.credentials(w.id) or self.store.session(w.id))
+        ]
+        if not pending:
+            return
+        reader = self._new_reader()
+        try:
+            for wallet in pending:
+                if self._stop.is_set():
+                    break
+                self._read_one(reader, wallet)
+        finally:
+            reader.close()
+
+    def _read_one(self, reader: Reader, wallet: WalletConfig) -> None:
+        try:
+            result = reader.read(wallet)
+        except Exception:
+            LOG.exception("%s：读取时出错", wallet.id)
+            result = WebResult(wallet.id, "error", "读取时出错，详情见日志")
+        self._accept(wallet, result)
+        if result.status == "need_verification" and wallet.id not in self._prompted:
+            self._prompted.add(wallet.id)
+            self.logins.start(wallet)  # 需要验证码：弹出浏览器让人完成这一次，只弹这一次
+        elif result.status == "login_failed":
+            with self._lock:
+                self._paused.add(wallet.id)  # 不反复尝试，等人点「登录」
+
+    def _accept(self, wallet: WalletConfig, result: WebResult) -> None:
+        """收下一次读取结果：读到了就记一条快照。"""
+        now = now_local()
+        if result.status == "ok" and result.reading is not None:
+            reading = result.reading
+            with self._lock:
+                self._last[wallet.id] = (reading, now)
+            self.snapshots.add(Snapshot(
+                wallet_id=wallet.id, captured_at=now, remaining=reading.remaining, used=reading.used,
+                total=reading.total, unit=reading.unit, expires_at=reading.expires_at,
+                reset_at=reading.reset_at, source=reading.path,
+            ))
+        self._replace(self._card(wallet, result))
+
+    def _login_progress(self, wallet_id: str, message: str) -> None:
+        self._replace(self._card(self._wallet(wallet_id), WebResult(wallet_id, "waiting_login", message)))
+
+    def _login_result(self, wallet_id: str, result: WebResult) -> None:
+        self._accept(self._wallet(wallet_id), result)
+        with self._lock:
+            if result.status == "login_failed":
+                self._paused.add(wallet_id)
+            else:
+                self._paused.discard(wallet_id)
+
+    # ---------- 内部小工具 ----------
+
+    def _wallet(self, wallet_id: str) -> WalletConfig:
+        wallet = self.config.wallet(wallet_id)
+        if wallet is None:
+            raise ValueError("没有这个钱包")
+        return wallet
+
+    def _card(self, wallet: WalletConfig, result: WebResult) -> WalletCard:
+        with self._lock:
+            last = self._last.get(wallet.id)
+        return card_from_result(
+            wallet, result, self.snapshots.recent(wallet.id, now_local() - WINDOW), now_local(), last,
+            self.store.credentials(wallet.id) is not None, self.store.session(wallet.id) is not None,
+        )
+
+    def _set(self, **changes: object) -> None:
+        with self._lock:
+            for name, value in changes.items():
+                setattr(self._state, name, value)
+        self._notify()
+
+    def _replace(self, card: WalletCard) -> None:
+        with self._lock:
+            self._state.wallets = [card if item.id == card.id else item for item in self._state.wallets]
+        self._notify()
+
+    def _notify(self) -> None:
+        if self.on_change is not None:
+            self.on_change()

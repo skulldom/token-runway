@@ -1,0 +1,117 @@
+"""网页取数测试：假的接口返回，不碰真实网站。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from token_runway.web_extract import extract_by_paths, extract_from_json, extract_from_payloads
+
+TZ = timezone(timedelta(hours=8))
+NOW = datetime(2026, 12, 11, 10, 0, 0, tzinfo=TZ)
+
+B_AI = {"code": 0, "data": {"user": {"id": 9, "email": "a@example.com", "points": 1234.5}}}
+SSSAICODE = {"data": {"balance": "12.50", "currency": "USD", "updatedAt": 1765418400}}
+CLAUDEAGENT = {"user": {"remaining_usd": 3.25, "id": 77}}
+ANT = {"data": {"tokenPlan": {"used": 1200, "total": 5000, "expireTime": "2026-12-31T23:59:59+08:00"}}}
+TELEAI = {"data": {"usedMillionTokens": 3.2, "totalMillionTokens": 10, "unit": "百万 Tokens"}}
+GROK = {
+    "weeklyQuota": {"used": 120, "limit": 500, "resetsAt": "2026-12-15T10:00:00Z"},
+    "prepaidBalance": {"balance": 20.5, "currency": "USD"},
+    "monthlyBilling": {"used": 999, "limit": 1000},
+    "rateLimits": {"rpm": 60},
+}
+
+
+def test_b_ai_points_stay_in_points():
+    reading = extract_from_json(B_AI, now=NOW)
+    assert (reading.remaining, reading.unit) == (1234.5, "积分")
+
+
+def test_sssaicode_numeric_string_and_currency():
+    reading = extract_from_json(SSSAICODE, now=NOW)
+    assert (reading.remaining, reading.unit) == (12.5, "美元")
+
+
+def test_claudeagent_unit_comes_from_key_name():
+    reading = extract_from_json(CLAUDEAGENT, now=NOW)
+    assert (reading.remaining, reading.unit) == (3.25, "美元")
+
+
+def test_ant_plan_keeps_used_total_and_expiry():
+    reading = extract_from_json(ANT, now=NOW)
+    assert (reading.remaining, reading.used, reading.total) == (3800, 1200, 5000)
+    assert reading.expires_at == datetime(2026, 12, 31, 23, 59, 59, tzinfo=TZ)
+
+
+def test_teleai_keeps_page_unit():
+    reading = extract_from_json(TELEAI, now=NOW)
+    assert reading.remaining == 6.8
+    assert reading.unit == "百万 Tokens"
+
+
+def test_grok_keeps_only_weekly_quota():
+    reading = extract_from_json(GROK, weekly=True, now=NOW)
+    assert (reading.remaining, reading.used, reading.total) == (380, 120, 500)
+    assert reading.reset_at == datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+
+
+def test_grok_without_weekly_quota_is_not_found():
+    assert extract_from_json({"prepaidBalance": {"balance": 20.5}, "monthlyBilling": {"used": 1, "limit": 2}},
+                             weekly=True, now=NOW) is None
+
+
+def test_grok_flat_weekly_keys():
+    flat = {"weekly_used": 10, "weekly_limit": 40, "weekly_reset_at": "2026-12-15T10:00:00+08:00"}
+    assert extract_from_json(flat, weekly=True, now=NOW).remaining == 30
+
+
+def test_weekly_countdown_reset_is_converted_to_time():
+    reading = extract_from_json({"weekly": {"used": 1, "limit": 10, "reset_in_seconds": 3600}}, weekly=True, now=NOW)
+    assert reading.reset_at == NOW + timedelta(seconds=3600)
+
+
+def test_prepaid_and_price_paths_are_never_used():
+    for payload in ({"prepaid": {"balance": 5}}, {"price": {"balance": 5}}, {"invoice": {"used": 1, "total": 2}}):
+        assert extract_from_json(payload, now=NOW) is None
+
+
+def test_rate_limit_is_skipped_but_exchange_rate_is_not():
+    assert extract_from_json({"rateLimits": {"remaining": 60, "limit": 60}}, now=NOW) is None
+    assert extract_from_json({"rate_limit_per_minute": {"remaining": 60}}, now=NOW) is None
+    # 单独的 rate 不算限速（可能是汇率或别的含义），带 rate 的余额字段照常读
+    assert extract_from_json({"data": {"balance": 5, "rate": "standard"}}, now=NOW).remaining == 5
+
+
+def test_monthly_allowance_is_not_mistaken_for_a_bill():
+    # 每月额度是要显示的，不能因为键名里有「月」就被当成账单跳过
+    reading = extract_from_json({"monthly_quota": {"remaining": 300, "total": 1000}}, now=NOW)
+    assert (reading.remaining, reading.total) == (300, 1000)
+    assert extract_from_json({"本月剩余额度": 88}, now=NOW).remaining == 88
+
+
+def test_contradicting_values_are_rejected():
+    assert extract_from_json({"balance": 10, "available_balance": 8}, now=NOW) is None
+
+
+def test_timestamp_like_number_is_not_a_balance():
+    assert extract_from_json({"balance": 1765430000}, now=NOW) is None
+
+
+def test_amount_formats():
+    assert extract_from_json({"balance": "1,234.5"}, now=NOW).remaining == 1234.5
+    assert extract_from_json({"balance": "12.5 USD"}, now=NOW) is None
+
+
+def test_several_payloads_agree_or_are_rejected():
+    agree = [("/a", {"balance": 5}), ("/b", {"data": {"wallet": {"balance": 5}}})]
+    assert extract_from_payloads(agree, now=NOW).remaining == 5
+    disagree = [("/a", {"balance": 5}), ("/b", {"data": {"wallet": {"balance": 6}}})]
+    assert extract_from_payloads(disagree, now=NOW) is None
+
+
+def test_exact_paths_override_guessing():
+    payload = {"data": {"items": [{"amount": 7, "currency": "CNY"}]}}
+    paths = {"remaining": "data.items.0.amount", "unit": "data.items.0.currency"}
+    reading = extract_by_paths(payload, paths, now=NOW)
+    assert (reading.remaining, reading.unit) == (7, "元")
+    assert extract_by_paths(payload, {"remaining": "data.items.3.amount"}, now=NOW) is None

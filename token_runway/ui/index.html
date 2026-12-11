@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>额度看板</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <b>token runway</b>
+        <h1>额度看板</h1>
+      </div>
+      <p class="sub" id="refresh-line">正在读取</p>
+      <button class="btn" type="button" id="refresh-btn" data-action="refresh">立即刷新</button>
+    </header>
+
+    <section aria-labelledby="desk-title">
+      <div class="section-head">
+        <h2 id="desk-title">公司用量台</h2>
+        <form class="desk-form" id="desk-form" autocomplete="off">
+          <input name="url" type="text" placeholder="公司用量台地址" spellcheck="false" aria-label="公司用量台地址">
+          <button class="btn primary" type="submit">保存</button>
+          <p class="error" id="desk-error" role="alert" hidden></p>
+        </form>
+      </div>
+      <div class="grid" id="desk"></div>
+    </section>
+
+    <section aria-labelledby="wallet-title">
+      <div class="section-head">
+        <h2 id="wallet-title">网页账号</h2>
+      </div>
+      <div class="grid" id="wallets"></div>
+    </section>
+  </div>
+  <script src="format.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

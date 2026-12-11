@@ -1,0 +1,4 @@
+# 运行时依赖
+playwright>=1.62
+pywebview>=6.0
+requests>=2.32
