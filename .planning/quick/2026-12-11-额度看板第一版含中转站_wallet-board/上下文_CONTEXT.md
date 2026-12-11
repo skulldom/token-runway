@@ -28,3 +28,13 @@
 ## 仍不做
 
 托盘、供应商切换。智谱、火山、MiniMax 只通过用量台显示，不另做网页登录。Grok 不显示周额度以外的数字。
+
+## 2026-12-11 实现后的调整
+
+- 登录窗口不用 Playwright 自带的浏览器，改用本机安装的 Chrome 加看板专用的配置目录。这个目录会保留，密码自动填充和二次验证器插件各设置一次即可。Chrome 136 起不允许外部程序操作平时的浏览器配置，所以不能直接用平时的 Chrome。
+- 卡片上多一个「用浏览器登录」：不填账号密码，在弹出的窗口里自己登录（比如用 Google 账号授权），只保存登录状态。登录窗口一次只能开一个。
+- 用量台的 `/api/snapshots` 要十几秒才返回，等待时间从 10 秒改成 60 秒。返回格式按实际情况解析：剩余比例优先用接口给的 `remaining_pct`，重置倒计时认 `reset_in_sec`；「已用 / 总量」和剩余比例对不上时不显示。
+- 用量台里的蚂蚁数科 Coding Plan 配置有问题，通过配置项 `desk_hidden` 关掉显示，蚂蚁的额度改由网页版的「蚂蚁 Token Plan」来看。
+- sssaicode 会拦住后台浏览器。配置里新增 `needs_window` 和 `drop_verification_cookies`：改用放在屏幕外的带窗口浏览器读取，并且每次不带旧的 Cloudflare 验证结果。余额在 `/subscription` 页，取接口里的 `current_balance`。
+- claudeagent 的余额在 `/dashboard/overview` 页，按接口里的 `quota ÷ quota_per_unit` 换算成美元。
+- 接口里 `current_balance`、`remaining_balance` 这类写明「当前 / 剩余」的字段，优先于只写 `balance` 的字段。
