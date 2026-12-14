@@ -238,3 +238,16 @@ def test_login_state_can_be_cleared_even_without_a_stored_password(page):
     card = dict(wallet(), status="not_found", has_credentials=False, has_session=True)
     show(page, state(wallets=[card]))
     assert page.locator('#wallets [data-action="forget"]').inner_text() == "清除登录状态"
+
+
+def test_a_wallet_with_a_total_shows_the_remaining_percent(page):
+    # 蚂蚁 Token Plan 这类有总量的卡片：数字旁边写「剩 40%」，并画进度条
+    info = dict(wallet(), remaining=80129.27, used=119870.73, total=200000, unit="积分")
+    show(page, state(wallets=[info]))
+    card = page.locator("#wallets .card")
+    assert "剩 40.1%" in card.locator(".value").inner_text()
+    assert card.locator(".meter").count() == 1  # 有总量就有进度条
+    assert "已用 119,870.73 / 共 200,000" in card.inner_text()  # 数字带千分位
+    no_total = dict(wallet(), remaining=50, unit="美元")
+    show(page, state(wallets=[no_total]))
+    assert page.locator("#wallets .value-share").count() == 0  # 没有总量就不硬算百分比

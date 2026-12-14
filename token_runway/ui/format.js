@@ -122,7 +122,7 @@
     return `<article class="card" data-key="${esc(card.id)}" data-level="${card.level}">
       <div class="card-top"><span class="card-title">${esc(card.title)}</span>${stateTag(card)}</div>
       ${hasReading ? `<div class="value"><span class="value-label">${card.weekly ? '本周剩' : '剩'}</span><b>${num(card.remaining)}</b>`
-        + `<span class="unit">${esc(card.unit)}</span></div>${meter(ratio)}${runway(card)}` : ''}
+        + `<span class="unit">${esc(card.unit)}</span>${ratio != null ? `<span class="value-share">剩 ${Math.round(ratio * 1000) / 10}%</span>` : ''}</div>${meter(ratio)}${runway(card)}` : ''}
       ${card.status !== 'ok' ? `<p class="notice">${esc(card.message)}</p>` : ''}
       ${tr.modelsBlock(card.models)}
       ${walletActions(card, formOpen)}

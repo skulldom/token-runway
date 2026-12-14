@@ -104,6 +104,7 @@ section.collapsed .section-head { margin-bottom: 0; }
 /* 数字 */
 .value { display: flex; align-items: baseline; gap: 6px; }
 .value-label { color: var(--muted); }
+.value-share { margin-left: auto; padding: 1px 8px; border: 1px solid var(--edge); border-radius: 999px; color: var(--muted); font: 600 12px/1.5 var(--font-num); }
 .value b { font: 600 30px/1.05 var(--font-num); }
 .unit { color: var(--muted); }
 .runway { display: flex; align-items: baseline; gap: 6px; }
