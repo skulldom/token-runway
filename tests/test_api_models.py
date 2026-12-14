@@ -236,3 +236,22 @@ def test_grok_usage_window_is_parsed_with_its_reset_time():
     assert parse_weekly("什么都没有", now) is None
     next_year = parse_weekly(screen.replace("December 14", "January 3"), datetime(2026, 12, 28, tzinfo=now.tzinfo))
     assert next_year.resets_at.year == 2027  # 已经过去的日期是明年的
+
+
+def test_grok_weekly_after_reset_reads_zero_used_and_next_reset_time():
+    # 周期刚重置：状态行暂时不出现，/usage 窗口里进度条全空、没有已用百分比；0% 也不会显示成「还剩」
+    # 真实输出里标题到 Resets 之间隔着进度条和框线（约 320 个字符）
+    from datetime import datetime, timedelta, timezone
+    from token_runway.grok_local import parse_weekly
+    now = datetime(2026, 12, 14, 13, 0, tzinfo=timezone(timedelta(hours=8)))
+    boxed = (
+        "Weekly limit (SuperGrok)\n"
+        + "│\n│\n                                    \n│\n│\n  \n"
+        + "░" * 30 + "\n  0%\n│\n│\n  \nResets: December 21, 11:00\n"
+    )
+    weekly = parse_weekly(boxed, now)
+    assert (weekly.left, weekly.used) == (100.0, 0.0)
+    assert weekly.resets_at == datetime(2026, 12, 21, 11, 0, tzinfo=now.tzinfo)
+    # 状态行还在时按状态行来，不用这个兜底
+    both = parse_weekly("Weekly limit left: 61%\n" + boxed, now)
+    assert (both.left, both.used) == (61.0, None)

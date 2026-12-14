@@ -177,13 +177,15 @@ def test_first_record_says_it_recorded_the_current_models(page):
     assert not block.evaluate("node => node.open")  # 没有变化时收起
 
 
-def test_new_and_removed_models_are_spelled_out_and_expanded(page):
+def test_new_and_removed_models_are_spelled_out_but_kept_folded(page):
+    # 有新增或下架时：标题里写出来让人知道，但默认收起，点开才看名单
     info = model_info(names=["glm-4.6", "glm-5"], added=["glm-5"], removed=["glm-4.5"], baseline=False)
     show(page, state(wallets=[wallet(models=info)]))
     block = page.locator("#wallets .models")
-    text = block.inner_text()
-    assert "新增 1 个模型：glm-5" in text and "下架 1 个模型：glm-4.5" in text
-    assert block.evaluate("node => node.open")
+    summary = block.locator("summary").inner_text()
+    assert "新增 1 个模型：glm-5" in summary and "下架 1 个模型：glm-4.5" in summary
+    assert not block.evaluate("node => node.open")  # 默认收起
+    assert "下架 1 个模型：glm-4.5" in block.inner_text()  # 收起时变化写在标题里，展开后名单在下面
 
 
 def test_failed_model_query_keeps_showing_the_old_list(page):
@@ -203,8 +205,9 @@ def test_a_failed_read_is_stated_even_when_an_older_change_is_still_listed(page)
     show(page, state(wallets=[wallet(models=info)]))
     block = page.locator("#wallets .models")
     assert "这次没读到模型，先显示上次的名单" in block.locator("summary").inner_text()
-    assert "新增 1 个模型：glm-5" in block.locator(".change").inner_text()
-    assert block.evaluate("node => node.open")
+    # 上次的「新增」还在，但默认收起：内容在详情里，点开才看
+    assert "新增 1 个模型：glm-5" in block.locator(".change").inner_html()
+    assert not block.evaluate("node => node.open")
 
 
 def test_desk_that_stopped_giving_models_says_so_even_if_it_gave_them_before(page):

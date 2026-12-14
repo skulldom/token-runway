@@ -58,6 +58,7 @@ def local_token(auth_file: Path | None = None) -> tuple[str | None, str]:
 
 WEEKLY_RE = re.compile(r"Weekly limit left:\s*([\d.]+)\s*%", re.IGNORECASE)
 CLI_WAIT_SECONDS = 14  # 启动 Grok Build 到状态行出现大约要这么久
+USAGE_WAIT_SECONDS = 8  # /usage 窗口里的进度条出现大约要这么久
 
 
 def default_cli() -> Path:
@@ -79,8 +80,13 @@ class GrokWeekly:
 
 
 USAGE_RE = re.compile(
-    r"Weekly limit[^\n]*\n[\s\S]{0,200}?Resets?:\s*([A-Za-z]+\s+\d{1,2}),?\s*(\d{1,2}:\d{2})[\s\S]{0,160}?(\d{1,3})\s*%",
+    r"Weekly limit[^\n]*\n[\s\S]{0,360}?Resets?:\s*([A-Za-z]+\s+\d{1,2}),?\s*(\d{1,2}:\d{2})[\s\S]{0,360}?(\d{1,3})\s*%",
     re.IGNORECASE,
+)
+# 周期重置后的样子：进度条全空，「Weekly limit (SuperGrok)」这一块只剩标题、0% 和重置时间，没有「还剩多少」
+# 实测标题到重置时间隔着进度条和框线，约 320 个字符
+RESET_WEEKLY_RE = re.compile(
+    r"Weekly limit[^\n]*\n[\s\S]{0,420}?Resets?:\s*([A-Za-z]+\s+\d{1,2}),?\s*(\d{1,2}:\d{2})", re.IGNORECASE,
 )
 MONTHS = {name: index for index, name in enumerate(
     ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"], 1)}
@@ -102,17 +108,25 @@ def parse_weekly(raw: str, now: datetime | None = None) -> GrokWeekly | None:
     """从终端收到的内容里读本周额度。
 
     界面底部的状态行是「Weekly limit left: 8%」；/usage 窗口里还有「Resets: December 14, 11:00」和已用百分比。
+    周期刚重置时状态行暂时不出现，/usage 窗口里进度条是 0%：这时还剩 100%。
     """
     text = clean_screen(raw)
+    now = now or now_local()
     left = WEEKLY_RE.findall(text)
     found = USAGE_RE.search(text)
-    if not left and not found:
-        return None
-    used = float(found.group(3)) if found else None  # 第三段是已用百分比
-    resets_at = None
+    used = resets_at = None
     if found:  # 三段依次是「December 14」「11:00」「92」
+        used = float(found.group(3))
         month_name, day = found.group(1).split()
-        resets_at = _reset_time(month_name, int(day), found.group(2), now or now_local())
+        resets_at = _reset_time(month_name, int(day), found.group(2), now)
+    else:  # 用过的百分比找不到：可能是刚重置（0% 用量不会显示成数字），只有重置时间
+        reset_only = RESET_WEEKLY_RE.search(text)
+        if reset_only and not left:  # 状态行也没有：刚重置，还没用任何额度
+            month_name, day = reset_only.group(1).split()
+            resets_at = _reset_time(month_name, int(day), reset_only.group(2), now)
+            used = 0.0
+    if not left and used is None:
+        return None
     remaining = float(left[-1]) if left else (100 - used if used is not None else None)
     if remaining is None:
         return None
@@ -169,7 +183,7 @@ def read_weekly_from_cli(exe: Path | None = None, workdir: Path | None = None,
             process.write("\r")
         except Exception:
             LOG.debug("打开 Grok Build 的用量窗口时出错", exc_info=True)
-        time.sleep(5)
+        time.sleep(USAGE_WAIT_SECONDS)
         return parse_weekly("".join(raw))
     finally:
         stop.set()

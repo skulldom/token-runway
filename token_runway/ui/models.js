@@ -1,4 +1,4 @@
-/* 卡片上的模型名单：有新增或下架时直接写出来并展开，平时收起，点开看完整名单。 */
+/* 卡片上的模型名单：默认收起，点开看完整名单。有新增或下架时在标题里写出来，但也收着，点开才看名单。 */
 (function () {
   'use strict';
   const tr = window.tokenRunway;
@@ -21,8 +21,8 @@
     if (!title && info.baseline) title = `已记录当前模型（${info.names.length} 个）`;
     if (!title) title = `模型名单（${info.names.length} 个），查于 ${date}`;
     const names = info.names.map((name) => `<li>${esc(name)}</li>`).join('');
-    const detail = changes && unread ? `<p class="change">${changes}</p>` : '';
-    return `<details class="models"${changes ? ' open' : ''}><summary>${title}</summary>${detail}<ul>${names}</ul></details>`;
+    const detail = changes && !title.includes(changes) ? `<p class="change">${changes}</p>` : '';
+    return `<details class="models"><summary>${title}</summary>${detail}<ul>${names}</ul></details>`;
   }
 
   tr.modelsBlock = modelsBlock;
